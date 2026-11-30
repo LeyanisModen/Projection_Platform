@@ -14,6 +14,12 @@
 /* Fantasma marcado sin ferralla: falta elegirla. */
 .new-project-ferralla.is-missing { border-color: var(--accent); }
 
+/* Filtros: una casilla por categoria, con cuantos hay. */
+.filtros { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-bottom: 14px; }
+.filtro { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--text); font-size: 14px; font-weight: 400; cursor: pointer; }
+.filtro input { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); cursor: pointer; }
+.filtro .meta { font-size: 12px; }
+
 /* Lista plana sobre el fondo: la ferralla es un separador, no una tarjeta. */
 /* Rotulo de seccion: pequeno y en mayusculas; los proyectos van indentados debajo. */
 .group-title {

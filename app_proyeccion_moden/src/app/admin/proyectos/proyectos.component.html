@@ -26,6 +26,16 @@
         <div *ngIf="error" class="alert-inline new-project-error" role="alert">{{ error }}</div>
     </form>
 
+    <!-- Que se ve: cada proyecto esta en una de las cuatro. -->
+    <div class="filtros" role="group" aria-label="Proyectos que se ven">
+        @for (categoria of categorias; track categoria.clave) {
+        <label class="filtro">
+            <input type="checkbox" [checked]="!ocultas.has(categoria.clave)" (change)="alternarCategoria(categoria.clave)">
+            {{ categoria.texto }} <span class="meta">{{ cuentas[categoria.clave] }}</span>
+        </label>
+        }
+    </div>
+
     <!-- Una sola lista plana; la ferralla es solo un separador. -->
     <div class="projects">
         <div *ngIf="loading && !projects.length" class="meta">Cargando proyectos...</div>
@@ -33,7 +43,7 @@
         <ng-container *ngFor="let group of groupedProjects">
             <div class="group-title" [class.is-unassigned]="!group.userUrl">
                 <span class="group-name">{{ group.username }}</span>
-                <span class="meta">{{ group.projects.length }} {{ group.projects.length === 1 ? 'proyecto' : 'proyectos' }}</span>
+                <span class="meta">{{ cuentaGrupo(group) }}</span>
                 @if (!group.archived) {
                 <span class="meta group-demand" title="Lo que exigen los montajes: el que más aprieta marca el ritmo hasta su fecha, después se recalcula con los que quedan">
                     <span>{{ planningPace(group.projects) }}</span>
@@ -42,7 +52,7 @@
                 </span>
                 }
             </div>
-            <ng-container *ngFor="let project of group.projects; let i = index">
+            <ng-container *ngFor="let project of group.visibles; let i = index">
             <div class="edificio-title" *ngIf="edificioCabecera(group, i) as cabecera">{{ cabecera }}</div>
             <div
                 class="project-row"
@@ -114,6 +124,6 @@
             </ng-container>
         </ng-container>
 
-        <div *ngIf="!loading && groupedProjects.length === 0" class="meta">No hay proyectos.</div>
+        <div *ngIf="!loading && groupedProjects.length === 0" class="meta">{{ projects.length ? 'Ningún proyecto con estos filtros.' : 'No hay proyectos.' }}</div>
     </div>
 </div>

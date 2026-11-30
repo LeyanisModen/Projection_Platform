@@ -18,9 +18,55 @@ interface CasillaCheck {
 interface ProjectGroup {
   username: string;
   userUrl: string;
+  /** Todos (el ritmo de la ferralla se calcula con todos). */
   projects: Proyecto[];
+  /** Los que se ven con los filtros. */
+  visibles: Proyecto[];
   /** Proyectos archivados de todas las ferrallas, al final de la lista. */
   archived?: boolean;
+}
+
+/** Para filtrar la lista: cada proyecto esta en una sola. */
+export type CategoriaProyecto = 'estudio' | 'por_empezar' | 'fabricando' | 'fabricado';
+
+export const CATEGORIAS: ReadonlyArray<{ clave: CategoriaProyecto; texto: string }> = [
+  { clave: 'estudio', texto: 'En estudio' },
+  { clave: 'por_empezar', texto: 'Por empezar' },
+  { clave: 'fabricando', texto: 'En fabricación' },
+  { clave: 'fabricado', texto: 'Fabricados' },
+];
+
+/** En estudio (fantasma); fabricado (todos sus modulos, previstos incluidos, o archivado);
+ *  en fabricacion (alguno hecho); si no, por empezar. */
+export function categoriaDe(project: Proyecto): CategoriaProyecto {
+  if (project.archivado_at) return 'fabricado';
+  if (project.fantasma) return 'estudio';
+  const total = project.modulos_count || 0;
+  const hechos = project.modulos_completados || 0;
+  const terminado = project.planificacion ? project.planificacion.estado === 'COMPLETADO' : total > 0 && hechos >= total;
+  if (terminado) return 'fabricado';
+  return hechos > 0 ? 'fabricando' : 'por_empezar';
+}
+
+// Lo que se oculta se recuerda en este navegador (si deja).
+const CLAVE_OCULTAS = 'admin-proyectos-ocultos';
+
+function leerOcultas(): Set<CategoriaProyecto> {
+  try {
+    const guardadas = JSON.parse(localStorage.getItem(CLAVE_OCULTAS) || '[]');
+    const validas = new Set(CATEGORIAS.map(c => c.clave));
+    return new Set(Array.isArray(guardadas) ? guardadas.filter((c): c is CategoriaProyecto => validas.has(c)) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function guardarOcultas(ocultas: Set<CategoriaProyecto>): void {
+  try {
+    localStorage.setItem(CLAVE_OCULTAS, JSON.stringify([...ocultas]));
+  } catch {
+    // Sin almacenamiento: vale hasta recargar.
+  }
 }
 
 /**
@@ -43,6 +89,11 @@ export class ProyectosComponent implements OnInit {
   readonly queueOutOfOrder = queueOutOfOrder;
   readonly planningIssues = planningIssues;
   readonly planningLabel = planningLabel;
+  readonly categorias = CATEGORIAS;
+  /** Lo que no se ve en la lista. */
+  ocultas = leerOcultas();
+  /** Cuantos hay de cada (sin filtrar). */
+  cuentas: Record<CategoriaProyecto, number> = { estudio: 0, por_empezar: 0, fabricando: 0, fabricado: 0 };
   users: User[] = [];
   projects: Proyecto[] = [];
   groupedProjects: ProjectGroup[] = [];
@@ -91,6 +142,7 @@ export class ProyectosComponent implements OnInit {
         username: user.first_name || user.username,
         userUrl: user.url,
         projects: [],
+        visibles: [],
       };
     });
 
@@ -99,6 +151,7 @@ export class ProyectosComponent implements OnInit {
       username: 'Sin ferralla',
       userUrl: '',
       projects: [],
+      visibles: [],
     };
 
     // Distribute projects (los archivados van aparte, al final)
@@ -117,14 +170,36 @@ export class ProyectosComponent implements OnInit {
 
     // Dentro de cada ferralla, por edificio y de abajo arriba.
     Object.values(groups).forEach(group => group.projects = ordenarPorEdificio(group.projects));
-    this.groupedProjects = Object.values(groups).filter(group => group.projects.length > 0);
+    const todos = Object.values(groups).filter(group => group.projects.length > 0);
     if (unassigned.projects.length > 0) {
-      this.groupedProjects.unshift(unassigned);
+      todos.unshift(unassigned);
     }
     if (archived.length > 0) {
-      this.groupedProjects.push({ username: 'Archivados', userUrl: '__archived__', projects: archived, archived: true });
+      todos.push({ username: 'Archivados', userUrl: '__archived__', projects: archived, visibles: [], archived: true });
     }
+    // Solo las ferrallas con algo que se vea.
+    this.cuentas = { estudio: 0, por_empezar: 0, fabricando: 0, fabricado: 0 };
+    for (const project of this.projects) this.cuentas[categoriaDe(project)]++;
+    todos.forEach(group => group.visibles = group.projects.filter(project => !this.ocultas.has(categoriaDe(project))));
+    this.groupedProjects = todos.filter(group => group.visibles.length > 0);
     this.calcularCasillas();
+  }
+
+  /** Ensenar u ocultar los de una categoria. */
+  alternarCategoria(clave: CategoriaProyecto): void {
+    if (this.ocultas.has(clave)) this.ocultas.delete(clave);
+    else this.ocultas.add(clave);
+    this.ocultas = new Set(this.ocultas);
+    guardarOcultas(this.ocultas);
+    this.groupProjects();
+  }
+
+  /** "12 proyectos"; con filtros, "3 de 12 proyectos". */
+  cuentaGrupo(group: ProjectGroup): string {
+    const total = group.projects.length;
+    const vistos = group.visibles.length;
+    const palabra = total === 1 ? 'proyecto' : 'proyectos';
+    return vistos === total ? `${total} ${palabra}` : `${vistos} de ${total} ${palabra}`;
   }
 
   /** Una columna por paso de la lista maestra, en su orden, igual en todas las filas;
@@ -162,11 +237,11 @@ export class ProyectosComponent implements OnInit {
     return { completado: check.completado, vencido, texto };
   }
 
-  /** Cabecera antes del primer forjado de cada edificio (si la ferralla tiene edificios). */
+  /** Cabecera antes del primer forjado de cada edificio que se ve (si la ferralla tiene edificios). */
   edificioCabecera(group: ProjectGroup, index: number): string | null {
     if (group.archived || !group.projects.some(project => project.edificio)) return null;
-    const project = group.projects[index];
-    const anterior = group.projects[index - 1];
+    const project = group.visibles[index];
+    const anterior = group.visibles[index - 1];
     if (anterior && (anterior.edificio ?? null) === (project.edificio ?? null)) return null;
     if (!project.edificio) return 'Sin edificio';
     const forjados = group.projects.filter(other => other.edificio === project.edificio).length;

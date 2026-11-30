@@ -4,7 +4,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { Router, provideRouter } from '@angular/router';
 import { describe, expect, it, beforeEach, afterEach, vi } from 'vitest';
 
-import { ProyectosComponent } from './proyectos.component';
+import { ProyectosComponent, categoriaDe } from './proyectos.component';
 
 describe('ProyectosComponent — alta de proyecto', () => {
   let fixture: ComponentFixture<ProyectosComponent>;
@@ -27,7 +27,53 @@ describe('ProyectosComponent — alta de proyecto', () => {
     fixture.detectChanges();
   });
 
-  afterEach(() => http.verify());
+  afterEach(() => {
+    localStorage.removeItem('admin-proyectos-ocultos');
+    http.verify();
+  });
+
+  it('enseña u oculta los proyectos en estudio, por empezar, en fabricación y fabricados, y lo recuerda', () => {
+    const p = (id: number, nombre: string, extra: Record<string, unknown> = {}) =>
+      ({ id, nombre, usuario: '/api/users/9/', modulos_count: 10, modulos_completados: 0, ...extra }) as any;
+    const plan = (estado: string) => ({ planificacion: { estado } });
+    component.users = [{ id: 9, url: '/api/users/9/', username: 'europapl5', first_name: 'Europa' } as any];
+    component.projects = [
+      p(1, 'ESTUDIO', { fantasma: true, modulos_count: 0 }),
+      p(2, 'NUEVO', plan('PLANIFICADO')),
+      p(3, 'A_MEDIAS', { modulos_completados: 4, ...plan('PLANIFICADO') }),
+      p(4, 'HECHO', { modulos_completados: 10, ...plan('COMPLETADO') }),
+      // Todo lo subido hecho, pero faltan modulos por subir: aun se fabrica.
+      p(5, 'FALTAN_POR_SUBIR', { modulos_completados: 10, ...plan('PLANIFICADO') }),
+      p(6, 'ARCHIVADO', { archivado_at: '2026-10-01T10:00:00Z', ...plan('ARCHIVADO') }),
+    ];
+    expect(component.projects.map(categoriaDe)).toEqual(['estudio', 'por_empezar', 'fabricando', 'fabricado', 'fabricando', 'fabricado']);
+    component.groupProjects();
+    fixture.componentRef.changeDetectorRef.markForCheck();
+    fixture.detectChanges();
+    const el: HTMLElement = fixture.nativeElement;
+    const texto = (nodo: Element) => nodo.textContent!.replace(/\s+/g, ' ').trim();
+    const nombres = () => Array.from(el.querySelectorAll('.project-name')).map(n => texto(n).replace('En estudio', ''));
+    expect(Array.from(el.querySelectorAll('.filtro')).map(texto)).toEqual(['En estudio 1', 'Por empezar 1', 'En fabricación 2', 'Fabricados 2']);
+    expect(nombres()).toEqual(['ESTUDIO', 'NUEVO', 'A_MEDIAS', 'HECHO', 'FALTAN_POR_SUBIR', 'ARCHIVADO']);
+
+    // Solo lo que se esta fabricando.
+    const casillas = () => Array.from(el.querySelectorAll('.filtro input')) as HTMLInputElement[];
+    for (const indice of [0, 1, 3]) {
+      casillas()[indice].click();
+      fixture.detectChanges();
+    }
+    expect(nombres()).toEqual(['A_MEDIAS', 'FALTAN_POR_SUBIR']);
+    expect(casillas().map(c => c.checked)).toEqual([false, false, true, false]);
+    // La ferralla dice cuantos se ven de los que tiene; los archivados, sin ninguno, desaparecen.
+    expect(Array.from(el.querySelectorAll('.group-title')).map(g => texto(g.querySelector('.group-name')!) + ' ' + texto(g.querySelector('.meta')!)))
+      .toEqual(['Europa 2 de 5 proyectos']);
+
+    // Se recuerda al volver a la pagina.
+    expect(JSON.parse(localStorage.getItem('admin-proyectos-ocultos')!).sort()).toEqual(['estudio', 'fabricado', 'por_empezar']);
+    casillas()[2].click();
+    fixture.detectChanges();
+    expect(Array.from(el.querySelectorAll('.projects .meta')).map(texto)).toEqual(['Ningún proyecto con estos filtros.']);
+  });
 
   it('lista solo las ferrallas con proyectos, los sin ferralla primero', () => {
     component.users = [
