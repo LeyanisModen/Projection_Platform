@@ -264,6 +264,7 @@ class ProyectoSerializer(serializers.HyperlinkedModelSerializer):
             "datos_tecnicos_archivo", "datos_tecnicos_actualizados_at",
             "plano_archivo", "plano_disponible", "despiece_archivo",
             "elementos_sueltos_archivo", "elementos_sueltos_disponible", "peso_elementos_sueltos_kg",
+            "etiquetas_archivo", "resumen_kilos_archivo",
             "estrategia_bastidor",
             "grupos_count", "modulos_count", "modulos_completados",
             "modulos_completados_hoy", "checks_total", "checks_completados",
@@ -294,7 +295,8 @@ class ProyectoSerializer(serializers.HyperlinkedModelSerializer):
         # browser must fetch media through the frontend's nginx (same origin)
         # so the /media/ auth cookie travels with the request, so keep the
         # path only. Also removes the http/https mixed-content edge case.
-        for field in ('plano_archivo', 'despiece_archivo', 'elementos_sueltos_archivo'):
+        for field in ('plano_archivo', 'despiece_archivo', 'elementos_sueltos_archivo',
+                      'etiquetas_archivo', 'resumen_kilos_archivo'):
             value = data.get(field)
             if isinstance(value, str) and '://' in value:
                 data[field] = urlsplit(value).path
@@ -394,6 +396,12 @@ class ProyectoSerializer(serializers.HyperlinkedModelSerializer):
         from api.elementos_sueltos import es_excel
         if value and not es_excel(value):
             raise serializers.ValidationError('El despiece debe ser un Excel (.xlsx).')
+        return value
+
+    def validate_resumen_kilos_archivo(self, value):
+        from api.elementos_sueltos import es_excel
+        if value and not es_excel(value):
+            raise serializers.ValidationError('El resumen de kilos debe ser un Excel (.xlsx).')
         return value
 
     def get_grupos_count(self, obj):

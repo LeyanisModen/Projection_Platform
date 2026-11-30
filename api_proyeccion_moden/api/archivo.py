@@ -33,7 +33,10 @@ SALT = 'archivo-proyecto'
 TOKEN_MAX_AGE = 30 * 60
 CHUNK = 1024 * 1024
 FASE_CARPETA = {'INFERIOR': 'INF', 'SUPERIOR': 'SUP'}
-CAMPOS_FICHERO = ('plano_archivo', 'despiece_archivo', 'elementos_sueltos_archivo', 'fichero_datos_tecnicos')
+CAMPOS_FICHERO = (
+    'plano_archivo', 'despiece_archivo', 'elementos_sueltos_archivo', 'fichero_datos_tecnicos',
+    'etiquetas_archivo', 'resumen_kilos_archivo',
+)
 
 
 # ---------------------------------------------------------------------------
@@ -327,7 +330,8 @@ fotos/MÓDULO/FASE
     la comprobación de colores.
 
 documentos/
-    Plano, despiece, elementos sueltos y base técnica (.db) originales.
+    Plano, despiece, elementos sueltos, base técnica (.db), etiquetas y
+    resumen de kilos originales.
 
 lista_control/
     Documentos adjuntos a cada paso de la lista de control.

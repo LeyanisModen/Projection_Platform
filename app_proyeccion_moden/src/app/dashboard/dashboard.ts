@@ -17,6 +17,7 @@ import { LineChartSeries, SplitArea, StatsLineChart } from './stats-line-chart';
 import { PlanificacionFerralla } from './planificacion-ferralla';
 import { PlanoProyecto } from './plano-proyecto';
 import { pausaHastaLabel } from '../shared/pausa';
+import { enPruebas, nombreDescarga } from '../shared/en-pruebas';
 import { TurnosEditorComponent } from '../shared/turnos-editor.component';
 import { HojasIncidenciasComponent } from '../shared/hojas-incidencias.component';
 import { copiarTurnos, turnosError, turnosLabel } from '../shared/turnos';
@@ -187,6 +188,9 @@ interface Subfase {
 export class Dashboard implements OnInit, OnDestroy {
   readonly planningLabel = planningLabel;
   readonly listaCompraActiva = listaCompraDisponible();
+  /** Etiquetas y resumen de kilos: a prueba, solo en staging y en local. */
+  readonly enPruebas = enPruebas();
+  etiquetasDescargandoId: number | null = null;
   readonly pausaHastaLabel = pausaHastaLabel;
   // Sidebar State
   panelState: 'collapsed' | 'expanded' = 'expanded';
@@ -336,6 +340,8 @@ export class Dashboard implements OnInit, OnDestroy {
   elementosModalLoading = false;
   elementosModalError = '';
   elementosModalHoja = 0;
+  /** El mismo visor de Excel sirve para los elementos sueltos y el resumen de kilos. */
+  elementosModalTipo: 'elementos' | 'kilos' = 'elementos';
   private elementosModalRequest = 0;
   /** Plano de la planta dibujado desde su base técnica. */
   planoModalProyecto: Proyecto | null = null;
@@ -1303,17 +1309,19 @@ export class Dashboard implements OnInit, OnDestroy {
     this.cdr.detectChanges();
   }
 
-  openElementosModal(proyecto: Proyecto, event?: Event): void {
+  openElementosModal(proyecto: Proyecto, event?: Event, tipo: 'elementos' | 'kilos' = 'elementos'): void {
     event?.stopPropagation();
-    if (!proyecto.elementos_sueltos_disponible) return;
+    if (tipo === 'kilos' ? !proyecto.resumen_kilos_archivo : !proyecto.elementos_sueltos_disponible) return;
     const request = ++this.elementosModalRequest;
+    this.elementosModalTipo = tipo;
     this.elementosModalProyecto = proyecto;
     this.elementosModalData = null;
     this.elementosModalError = '';
     this.elementosModalHoja = 0;
     this.elementosModalLoading = true;
     this.cdr.detectChanges();
-    this.api.getElementosSueltos(proyecto.id).pipe(takeUntil(this.destroy$)).subscribe({
+    const excel = tipo === 'kilos' ? this.api.getResumenKilos(proyecto.id) : this.api.getElementosSueltos(proyecto.id);
+    excel.pipe(takeUntil(this.destroy$)).subscribe({
       next: data => {
         if (request !== this.elementosModalRequest) return;
         this.elementosModalData = data;
@@ -1344,8 +1352,33 @@ export class Dashboard implements OnInit, OnDestroy {
   /** Enlace de descarga del despiece (mismo origen: viaja la cookie de /media/). */
   elementosDescargaUrl(): string {
     const proyecto = this.elementosModalProyecto;
-    const url = this.elementosModalData?.url || proyecto?.despiece_archivo || proyecto?.elementos_sueltos_archivo || '';
+    const propio = this.elementosModalTipo === 'kilos'
+      ? proyecto?.resumen_kilos_archivo
+      : proyecto?.despiece_archivo || proyecto?.elementos_sueltos_archivo;
+    const url = this.elementosModalData?.url || propio || '';
     return url ? this.resolveUrl(url) : '';
+  }
+
+  /** Las etiquetas de todos los modulos: las que haya subido Moden o las que genera la aplicacion. */
+  descargarEtiquetas(proyecto: Proyecto, event?: Event): void {
+    event?.stopPropagation();
+    if (this.etiquetasDescargandoId !== null) return;
+    this.etiquetasDescargandoId = proyecto.id;
+    this.cdr.detectChanges();
+    this.api.descargarEtiquetas(proyecto.id).pipe(
+      takeUntil(this.destroy$),
+      finalize(() => {
+        this.etiquetasDescargandoId = null;
+        this.cdr.detectChanges();
+      }),
+    ).subscribe({
+      next: respuesta => {
+        if (!respuesta.body) return;
+        const nombre = nombreDescarga(respuesta.headers.get('Content-Disposition'), `Etiquetas ${proyecto.nombre}.pdf`);
+        this.triggerZipDownload(respuesta.body, nombre);
+      },
+      error: () => alert('No se han podido descargar las etiquetas.'),
+    });
   }
 
   elementosCeldaNumerica(valor: ElementosSueltosCelda): boolean {

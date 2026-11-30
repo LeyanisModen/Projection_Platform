@@ -201,6 +201,21 @@ class Proyecto(models.Model):
             'se sube; solo se lee si el proyecto no tiene despiece en Excel.'
         ),
     )
+    # A prueba (solo se ven en staging): las etiquetas de los modulos que sube
+    # Moden, que mandan sobre las que genera api/etiquetas.py, y el Excel del
+    # resumen de kilos que la ferralla ve en la tarjeta del proyecto.
+    etiquetas_archivo = models.FileField(
+        upload_to='etiquetas/',
+        blank=True,
+        null=True,
+        help_text='Etiquetas de los modulos subidas por Moden; sin ellas, las genera la aplicacion.',
+    )
+    resumen_kilos_archivo = models.FileField(
+        upload_to='resumen_kilos/',
+        blank=True,
+        null=True,
+        help_text='Excel con el resumen de kilos de los modulos, para revisarlos en obra.',
+    )
     estrategia_bastidor = models.CharField(
         max_length=32,
         choices=EstrategiaBastidor.choices,

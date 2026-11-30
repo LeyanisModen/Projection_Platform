@@ -256,6 +256,24 @@
                         <span *ngIf="proyecto.despiece_archivo" class="is-ok"><i class="fa fa-check" aria-hidden="true"></i> cargado</span>
                         <span *ngIf="!proyecto.despiece_archivo" class="meta">sin cargar</span>
                     </li>
+                    @if (enPruebas) {
+                    <li class="archivo-etiquetas">
+                        <strong>Etiquetas:</strong>
+                        @if (proyecto.etiquetas_archivo) {
+                            <span class="is-ok"><i class="fa fa-check" aria-hidden="true"></i> subidas</span>
+                        } @else {
+                            <span class="meta">las de la aplicación</span>
+                        }
+                    </li>
+                    <li class="archivo-resumen-kilos">
+                        <strong>Resumen de kilos:</strong>
+                        @if (proyecto.resumen_kilos_archivo) {
+                            <span class="is-ok"><i class="fa fa-check" aria-hidden="true"></i> cargado</span>
+                        } @else {
+                            <span class="meta">sin cargar</span>
+                        }
+                    </li>
+                    }
                 </ul>
             </div>
 
@@ -1026,6 +1044,62 @@
                     (change)="onProjectFileSelected($event, 'despiece')" hidden>
             </div>
         </div>
+
+        @if (enPruebas) {
+        <!-- A prueba: lo que se sube manda sobre las etiquetas que genera la aplicacion. -->
+        <div class="project-file-row project-file-row-etiquetas">
+            <div class="project-file-info">
+                <strong>Etiquetas</strong>
+                <span class="text-muted">
+                    {{ proyecto?.etiquetas_archivo ? nombreArchivo(proyecto?.etiquetas_archivo) : 'Las de la aplicación' }}
+                </span>
+            </div>
+            <div class="project-file-actions">
+                <button class="btn btn-sm btn-outline-dark" (click)="descargarEtiquetas()"
+                    [disabled]="descargandoEtiquetas || uploadingProjectFile">
+                    {{ descargandoEtiquetas ? 'Preparando…' : 'Descargar' }}
+                </button>
+                <button class="btn btn-sm btn-outline-secondary"
+                    (click)="triggerProjectFileUpload(modalEtiquetasInput)"
+                    [disabled]="uploadingProjectFile">
+                    {{ proyecto?.etiquetas_archivo ? 'Cambiar' : 'Subir' }}
+                </button>
+                @if (proyecto?.etiquetas_archivo) {
+                <button class="btn btn-sm btn-outline-secondary" (click)="removeProjectFile('etiquetas')"
+                    [disabled]="uploadingProjectFile" title="Volver a las de la aplicación">Quitar</button>
+                }
+                <input #modalEtiquetasInput type="file" (change)="onProjectFileSelected($event, 'etiquetas')" hidden>
+            </div>
+        </div>
+
+        <div class="project-file-row project-file-row-resumen-kilos">
+            <div class="project-file-info">
+                <strong>Resumen de kilos (.xlsx)</strong>
+                <span class="text-muted">
+                    {{ getProjectFileUrl('resumen_kilos') ? 'Archivo cargado' : 'No hay archivo' }}
+                </span>
+            </div>
+            <div class="project-file-actions">
+                <button class="btn btn-sm btn-outline-dark"
+                    (click)="openProjectFile('resumen_kilos')"
+                    [disabled]="!projectFileExists.resumen_kilos || checkingProjectFiles || uploadingProjectFile">
+                    Descargar actual
+                </button>
+                <button class="btn btn-sm btn-outline-secondary"
+                    (click)="triggerProjectFileUpload(modalResumenKilosInput)"
+                    [disabled]="uploadingProjectFile">
+                    {{ getProjectFileUrl('resumen_kilos') ? 'Cambiar' : 'Subir' }}
+                </button>
+                @if (proyecto?.resumen_kilos_archivo) {
+                <button class="btn btn-sm btn-outline-secondary" (click)="removeProjectFile('resumen_kilos')"
+                    [disabled]="uploadingProjectFile">Quitar</button>
+                }
+                <input #modalResumenKilosInput type="file"
+                    accept=".xlsx,.xlsm,.xls,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel"
+                    (change)="onProjectFileSelected($event, 'resumen_kilos')" hidden>
+            </div>
+        </div>
+        }
 
     </div>
 

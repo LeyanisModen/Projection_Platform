@@ -1,4 +1,5 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { HttpHeaders, HttpResponse } from '@angular/common/http';
 
 import { Dashboard, listaCompraDisponible } from './dashboard';
 import {
@@ -1158,7 +1159,41 @@ describe('Dashboard', () => {
       render();
       const etiquetas = Array.from(fixture.nativeElement.querySelectorAll('.project-actions button'))
         .map(boton => (boton as HTMLElement).getAttribute('aria-label'));
-      expect(etiquetas.slice(-4)).toEqual(['Ver plano', 'Ver elementos sueltos', 'Descargar despiece', 'Incidencias']);
+      // En staging y en local, tambien las etiquetas y el resumen de kilos (a prueba).
+      expect(etiquetas.slice(-6)).toEqual([
+        'Ver plano', 'Ver elementos sueltos', 'Descargar despiece', 'Descargar etiquetas', 'Ver el resumen de kilos', 'Incidencias',
+      ]);
+    });
+
+    it('downloads the module labels and shows the weight summary Excel like the loose elements (only in staging)', () => {
+      const api = TestBed.inject(ApiService);
+      const pdf = new Blob(['%PDF'], { type: 'application/pdf' });
+      const etiquetas = vi.spyOn(api, 'descargarEtiquetas').mockReturnValue(of(new HttpResponse({
+        body: pdf, headers: new HttpHeaders({ 'Content-Disposition': 'attachment; filename="Etiquetas_Torre_Norte.pdf"' }),
+      })));
+      const guardar = vi.spyOn(component as any, 'triggerZipDownload').mockImplementation(() => undefined);
+      component.vista = 'produccion';
+      component.proyectos = [{ ...proyecto, modulos_count: 0, resumen_kilos_archivo: null } as Proyecto];
+      render();
+      const boton = (clase: string) => fixture.nativeElement.querySelector(clase) as HTMLButtonElement;
+      // Sin Excel subido, el del resumen no se puede pulsar.
+      expect(boton('.project-icon-kilos').disabled).toBe(true);
+      boton('.project-icon-etiquetas').click();
+      expect(etiquetas).toHaveBeenCalledWith(7);
+      expect(guardar).toHaveBeenCalledWith(pdf, 'Etiquetas_Torre_Norte.pdf');
+      expect(component.selectedProyecto).toBeFalsy();
+
+      const kilos = vi.spyOn(api, 'getResumenKilos').mockReturnValue(of({ ...datos, url: '/media/resumen_kilos/kilos.xlsx', nombre_archivo: 'kilos.xlsx' }));
+      component.proyectos = [{ ...proyecto, modulos_count: 0, resumen_kilos_archivo: '/media/resumen_kilos/kilos.xlsx' } as Proyecto];
+      render();
+      boton('.project-icon-kilos').click();
+      render();
+      expect(kilos).toHaveBeenCalledWith(7);
+      const modal: HTMLElement = fixture.nativeElement.querySelector('.elementos-modal');
+      expect(modal.querySelector('h3')?.textContent).toBe('Resumen de kilos · Torre Norte');
+      expect((modal.querySelector('.elementos-descargar') as HTMLAnchorElement).getAttribute('href')).toContain('/media/resumen_kilos/kilos.xlsx');
+      component.closeElementosModal();
+      render();
     });
 
     it('opens the incident sheets from the card and keeps their count on it', () => {

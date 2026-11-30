@@ -38,6 +38,8 @@ PROJECT_FILE_FIELDS = {
     'documentos': 'despiece_archivo',
     'elementos_sueltos': 'elementos_sueltos_archivo',
     'datos_tecnicos': 'fichero_datos_tecnicos',
+    'etiquetas': 'etiquetas_archivo',
+    'resumen_kilos': 'resumen_kilos_archivo',
 }
 # Folders laid out as <folder>/<proyecto_id>/... (imagenes and fotos go on
 # with <modulo_id>/<file>; incidencias, the scanned sheets the supervisor

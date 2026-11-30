@@ -1923,8 +1923,14 @@ class ProyectoViewSet(viewsets.ModelViewSet):
                         ]
                     })
 
+        # Las etiquetas y el resumen de kilos los sube Moden.
+        if not _is_admin(self.request.user) and {
+            'etiquetas_archivo', 'resumen_kilos_archivo',
+        } & set(serializer.validated_data):
+            raise PermissionDenied('Las etiquetas y el resumen de kilos los sube Moden.')
+
         replaced_files = []
-        for field_name in ('plano_archivo', 'despiece_archivo'):
+        for field_name in ('plano_archivo', 'despiece_archivo', 'etiquetas_archivo', 'resumen_kilos_archivo'):
             if field_name not in serializer.validated_data:
                 continue
             current_file = getattr(serializer.instance, field_name)
@@ -2227,6 +2233,43 @@ class ProyectoViewSet(viewsets.ModelViewSet):
             )
         data = leer_elementos_sueltos(archivo, hoja)
         data['url'] = urlsplit(archivo.url).path
+        return Response(data)
+
+    @action(detail=True, methods=['get'], url_path='etiquetas')
+    def etiquetas(self, request, pk=None):
+        """Las etiquetas de los modulos: las que haya subido Moden o, sin
+        ellas, el PDF generico de api/etiquetas.py (una por modulo)."""
+        import os
+
+        from django.http import FileResponse, HttpResponse
+        from api.etiquetas import pdf_etiquetas
+
+        proyecto = self.get_object()
+        if proyecto.etiquetas_archivo:
+            subido = proyecto.etiquetas_archivo
+            try:
+                subido.open('rb')
+            except (FileNotFoundError, OSError):
+                return Response({'detail': 'No se encuentra el fichero de etiquetas subido.'},
+                                status=status.HTTP_404_NOT_FOUND)
+            return FileResponse(subido, as_attachment=True, filename=os.path.basename(subido.name))
+        respuesta = HttpResponse(pdf_etiquetas(proyecto), content_type='application/pdf')
+        nombre = get_valid_filename(f'Etiquetas {proyecto.nombre}.pdf')
+        respuesta['Content-Disposition'] = f'attachment; filename="{nombre}"'
+        return respuesta
+
+    @action(detail=True, methods=['get'], url_path='resumen-kilos')
+    def resumen_kilos(self, request, pk=None):
+        """El Excel del resumen de kilos leido como tablas (como los elementos sueltos)."""
+        from urllib.parse import urlsplit
+        from api.elementos_sueltos import leer_elementos_sueltos
+
+        proyecto = self.get_object()
+        if not proyecto.resumen_kilos_archivo:
+            return Response({'detail': 'Este proyecto no tiene resumen de kilos.'},
+                            status=status.HTTP_404_NOT_FOUND)
+        data = leer_elementos_sueltos(proyecto.resumen_kilos_archivo)
+        data['url'] = urlsplit(proyecto.resumen_kilos_archivo.url).path
         return Response(data)
 
     @action(detail=True, methods=['get'])

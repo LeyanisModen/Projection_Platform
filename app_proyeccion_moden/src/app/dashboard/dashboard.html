@@ -822,6 +822,29 @@
                                         <path d="M10 9H8"></path>
                                     </svg>
                                 </button>
+                                @if (enPruebas) {
+                                <button class="project-icon project-icon-etiquetas" type="button"
+                                    [title]="etiquetasDescargandoId === proyecto.id ? 'Preparando las etiquetas…' : 'Descargar las etiquetas de los módulos'"
+                                    aria-label="Descargar etiquetas"
+                                    [disabled]="etiquetasDescargandoId === proyecto.id"
+                                    (click)="descargarEtiquetas(proyecto, $event)">
+                                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+                                        <path d="M7 7h.01"></path>
+                                    </svg>
+                                </button>
+                                <button class="project-icon project-icon-kilos" type="button"
+                                    [class.project-icon-disabled]="!proyecto.resumen_kilos_archivo"
+                                    [title]="proyecto.resumen_kilos_archivo ? 'Ver el resumen de kilos' : 'Resumen de kilos no disponible'"
+                                    aria-label="Ver el resumen de kilos"
+                                    [disabled]="!proyecto.resumen_kilos_archivo"
+                                    (click)="openElementosModal(proyecto, $event, 'kilos')">
+                                    <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                        <circle cx="12" cy="5" r="3"></circle>
+                                        <path d="M6.5 8a2 2 0 0 0-1.9 1.46L2.1 18.5A2 2 0 0 0 4 21h16a2 2 0 0 0 1.93-2.54L19.4 9.5A2 2 0 0 0 17.48 8z"></path>
+                                    </svg>
+                                </button>
+                                }
                                 <button class="project-icon project-icon-incidencias" type="button"
                                     [title]="proyecto.hojas_incidencias_count ? 'Incidencias: ' + proyecto.hojas_incidencias_count + (proyecto.hojas_incidencias_count === 1 ? ' hoja' : ' hojas') : 'Incidencias: subir las hojas firmadas'"
                                     aria-label="Incidencias"
@@ -1232,7 +1255,7 @@
                 (click)="$event.stopPropagation()">
                 <div class="plan-modal-header">
                     <div>
-                        <h3 id="elementos-modal-title">Elementos sueltos · {{ elementosModalProyecto.nombre }}</h3>
+                        <h3 id="elementos-modal-title">{{ elementosModalTipo === 'kilos' ? 'Resumen de kilos' : 'Elementos sueltos' }} · {{ elementosModalProyecto.nombre }}</h3>
                         @if (elementosModalData) {
                             <span class="plan-modal-subtitle">{{ elementosModalData.nombre_archivo }}</span>
                         }

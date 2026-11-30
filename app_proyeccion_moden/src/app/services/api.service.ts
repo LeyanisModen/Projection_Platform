@@ -1,5 +1,5 @@
 import { Injectable } from '@angular/core';
-import { HttpClient, HttpHeaders } from '@angular/common/http';
+import { HttpClient, HttpHeaders, HttpResponse } from '@angular/common/http';
 import { EMPTY, Observable, expand, map, reduce, tap } from 'rxjs';
 import { PausaActiva } from '../shared/pausa';
 
@@ -200,6 +200,10 @@ export interface Proyecto {
     despiece_archivo?: string | null;
     /** Excel de elementos sueltos que se subia aparte antes del despiece; ya no se sube. */
     elementos_sueltos_archivo?: string | null;
+    /** A prueba: etiquetas de los modulos que ha subido Moden (sin ellas, las genera la aplicacion). */
+    etiquetas_archivo?: string | null;
+    /** A prueba: Excel del resumen de kilos de los modulos, que la ferralla ve en su tarjeta. */
+    resumen_kilos_archivo?: string | null;
     /** Hay de donde sacar los elementos sueltos: despiece en Excel o el Excel aparte de antes. */
     elementos_sueltos_disponible?: boolean;
     /** Kilos de los elementos sueltos, de la base tecnica; null mientras no los trae. */
@@ -1354,6 +1358,20 @@ export class ApiService {
         return this.http.get<ElementosSueltos>(
             `${this.baseUrl}/proyectos/${proyectoId}/elementos-sueltos/`, { headers: this.getHeaders() },
         );
+    }
+
+    /** El Excel del resumen de kilos leido como tablas (como los elementos sueltos). */
+    getResumenKilos(proyectoId: number): Observable<ElementosSueltos> {
+        return this.http.get<ElementosSueltos>(
+            `${this.baseUrl}/proyectos/${proyectoId}/resumen-kilos/`, { headers: this.getHeaders() },
+        );
+    }
+
+    /** Las etiquetas de los modulos: las que subio Moden o el PDF que genera la aplicacion. */
+    descargarEtiquetas(proyectoId: number): Observable<HttpResponse<Blob>> {
+        return this.http.get(`${this.baseUrl}/proyectos/${proyectoId}/etiquetas/`, {
+            headers: this.getAuthHeaders(), responseType: 'blob', observe: 'response',
+        });
     }
 
     /** Plano de la planta desde su base técnica, con el estado de módulos y bastidores. */

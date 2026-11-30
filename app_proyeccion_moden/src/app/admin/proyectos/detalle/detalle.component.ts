@@ -28,15 +28,25 @@ import {
 import { getModuloPhaseAction } from './phase-action.utils';
 import { HojasIncidenciasComponent } from '../../../shared/hojas-incidencias.component';
 import { CamionesProyectoComponent } from '../../../shared/camiones-proyecto.component';
+import { enPruebas, nombreDescarga } from '../../../shared/en-pruebas';
 
 /** Ficheros del proyecto que la oficina sube desde "Archivos". El plano ya no se
  *  sube: se generara a partir de la base de datos del proyecto. Los elementos
- *  sueltos tampoco: vienen en la pestaña ELEMENTOS SUELTOS del despiece. */
-type ProjectFileType = 'despiece';
+ *  sueltos tampoco: vienen en la pestaña ELEMENTOS SUELTOS del despiece. Las
+ *  etiquetas y el resumen de kilos, a prueba (solo staging y local). */
+type ProjectFileType = 'despiece' | 'etiquetas' | 'resumen_kilos';
 
 const PROJECT_FILE_FIELDS = {
     despiece: 'despiece_archivo',
+    etiquetas: 'etiquetas_archivo',
+    resumen_kilos: 'resumen_kilos_archivo',
 } as const satisfies Record<ProjectFileType, keyof Proyecto>;
+
+/** Los que tienen que ser un Excel, con lo que se dice si no lo es. */
+const PROJECT_FILE_EXCEL: Partial<Record<ProjectFileType, string>> = {
+    despiece: 'El despiece debe ser un Excel (.xlsx).',
+    resumen_kilos: 'El resumen de kilos debe ser un Excel (.xlsx).',
+};
 
 const EXCEL_EXTENSIONS = ['.xlsx', '.xlsm', '.xls'];
 
@@ -120,7 +130,10 @@ export class ProyectoDetailComponent implements OnInit {
     copying = false;
     copyError = '';
     checkingProjectFiles = false;
-    projectFileExists = { despiece: false };
+    projectFileExists: Record<ProjectFileType, boolean> = { despiece: false, etiquetas: false, resumen_kilos: false };
+    /** Etiquetas y resumen de kilos: a prueba, solo en staging y en local. */
+    readonly enPruebas = enPruebas();
+    descargandoEtiquetas = false;
     dropdownOpen = false;
     showFerrallaChangeModal = false;
     pendingFerrallaUrl: string | null = null;
@@ -1481,7 +1494,7 @@ export class ProyectoDetailComponent implements OnInit {
 
     closeProjectFilesModal(): void {
         this.showProjectFilesModal = false;
-        this.projectFileExists = { despiece: false };
+        this.projectFileExists = { despiece: false, etiquetas: false, resumen_kilos: false };
         this.checkingProjectFiles = false;
     }
 
@@ -1492,10 +1505,13 @@ export class ProyectoDetailComponent implements OnInit {
         if (!this.proyectoId) return;
 
         const fileName = file.name.toLowerCase();
-        if (!EXCEL_EXTENSIONS.some(extension => fileName.endsWith(extension))) {
-            alert('El despiece debe ser un Excel (.xlsx).');
+        const soloExcel = PROJECT_FILE_EXCEL[fileType];
+        if (soloExcel && !EXCEL_EXTENSIONS.some(extension => fileName.endsWith(extension))) {
+            alert(soloExcel);
+            input.value = '';
             return;
         }
+        input.value = '';
 
         const formData = new FormData();
         const fieldName = PROJECT_FILE_FIELDS[fileType];
@@ -1532,9 +1548,61 @@ export class ProyectoDetailComponent implements OnInit {
         window.open(url, '_blank', 'noopener');
     }
 
+    /** Quita el fichero subido (las etiquetas vuelven a ser las de la aplicacion). */
+    removeProjectFile(fileType: ProjectFileType): void {
+        if (!this.proyectoId || this.uploadingProjectFile) return;
+        this.uploadingProjectFile = true;
+        this.api.updateProyecto(this.proyectoId, { [PROJECT_FILE_FIELDS[fileType]]: null }).subscribe({
+            next: (updatedProject) => {
+                this.proyecto = updatedProject;
+                this.uploadingProjectFile = false;
+                this.refreshProjectFileAvailability();
+                this.cdr.detectChanges();
+            },
+            error: () => {
+                this.uploadingProjectFile = false;
+                alert('No se pudo quitar el archivo.');
+                this.cdr.detectChanges();
+            },
+        });
+    }
+
+    /** Las etiquetas que descarga la ferralla: las subidas o las de la aplicacion. */
+    descargarEtiquetas(): void {
+        if (!this.proyectoId || this.descargandoEtiquetas) return;
+        const proyecto = this.proyecto;
+        this.descargandoEtiquetas = true;
+        this.api.descargarEtiquetas(this.proyectoId).subscribe({
+            next: (respuesta) => {
+                this.descargandoEtiquetas = false;
+                if (respuesta.body) {
+                    const url = window.URL.createObjectURL(respuesta.body);
+                    const enlace = document.createElement('a');
+                    enlace.href = url;
+                    enlace.download = nombreDescarga(respuesta.headers.get('Content-Disposition'), `Etiquetas ${proyecto?.nombre ?? ''}.pdf`);
+                    enlace.click();
+                    window.URL.revokeObjectURL(url);
+                }
+                this.cdr.detectChanges();
+            },
+            error: () => {
+                this.descargandoEtiquetas = false;
+                alert('No se han podido descargar las etiquetas.');
+                this.cdr.detectChanges();
+            },
+        });
+    }
+
+    /** "etiquetas.prn" de "/media/etiquetas/etiquetas.prn". */
+    nombreArchivo(url: string | null | undefined): string {
+        return url ? decodeURIComponent(url.split('/').pop() || '') : '';
+    }
+
     private async refreshProjectFileAvailability(): Promise<void> {
         this.checkingProjectFiles = true;
-        this.projectFileExists.despiece = await this.checkFileReachable(this.getProjectFileUrl('despiece'));
+        const tipos: ProjectFileType[] = ['despiece', 'etiquetas', 'resumen_kilos'];
+        const existen = await Promise.all(tipos.map(tipo => this.checkFileReachable(this.getProjectFileUrl(tipo))));
+        tipos.forEach((tipo, i) => this.projectFileExists[tipo] = existen[i]);
         this.checkingProjectFiles = false;
         this.cdr.detectChanges();
     }
