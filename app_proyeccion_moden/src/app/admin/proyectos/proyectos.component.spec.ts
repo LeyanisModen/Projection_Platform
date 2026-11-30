@@ -55,6 +55,12 @@ describe('ProyectosComponent — alta de proyecto', () => {
     const nombres = () => Array.from(el.querySelectorAll('.project-name')).map(n => texto(n).replace('En estudio', ''));
     expect(Array.from(el.querySelectorAll('.filtro')).map(texto)).toEqual(['En estudio 1', 'Por empezar 1', 'En fabricación 2', 'Fabricados 2']);
     expect(nombres()).toEqual(['ESTUDIO', 'NUEVO', 'A_MEDIAS', 'HECHO', 'FALTAN_POR_SUBIR', 'ARCHIVADO']);
+    // El nombre en el color de lo que es; las casillas del filtro, igual (hacen de leyenda).
+    const color = (n: Element) => ['en-estudio', 'en-fabricacion', 'fabricado'].find(c => n.classList.contains(c)) ?? 'normal';
+    expect(Array.from(el.querySelectorAll('.project-name')).map(color))
+      .toEqual(['en-estudio', 'normal', 'en-fabricacion', 'fabricado', 'en-fabricacion', 'fabricado']);
+    expect(Array.from(el.querySelectorAll('.filtro')).map(f => f.className.replace('filtro', '').trim()))
+      .toEqual(['filtro-estudio', 'filtro-por_empezar', 'filtro-fabricando', 'filtro-fabricado']);
 
     // Solo lo que se esta fabricando.
     const casillas = () => Array.from(el.querySelectorAll('.filtro input')) as HTMLInputElement[];

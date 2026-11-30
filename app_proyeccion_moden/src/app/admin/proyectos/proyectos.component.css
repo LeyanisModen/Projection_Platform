@@ -19,6 +19,9 @@
 .filtro { display: inline-flex; align-items: center; gap: 6px; margin: 0; color: var(--text); font-size: 14px; font-weight: 400; cursor: pointer; }
 .filtro input { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); cursor: pointer; }
 .filtro .meta { font-size: 12px; }
+.filtro-estudio { color: var(--estudio); }
+.filtro-fabricando { color: var(--accent-dark); }
+.filtro-fabricado { color: var(--muted); }
 
 /* Lista plana sobre el fondo: la ferralla es un separador, no una tarjeta. */
 /* Rotulo de seccion: pequeno y en mayusculas; los proyectos van indentados debajo. */
@@ -65,7 +68,11 @@
     overflow-wrap: anywhere;
 }
 
+/* El nombre dice en que esta: en estudio azul, en fabricacion naranja (el oscuro, que se lee
+   sobre el fondo), fabricado gris; por empezar, normal. Las casillas del filtro hacen de leyenda. */
 .project-name.en-estudio { color: var(--estudio); }
+.project-name.en-fabricacion { color: var(--accent-dark); }
+.project-name.fabricado { color: var(--muted); }
 
 .project-info {
     display: flex;

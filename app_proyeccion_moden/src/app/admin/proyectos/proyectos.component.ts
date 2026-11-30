@@ -90,6 +90,7 @@ export class ProyectosComponent implements OnInit {
   readonly planningIssues = planningIssues;
   readonly planningLabel = planningLabel;
   readonly categorias = CATEGORIAS;
+  readonly categoriaDe = categoriaDe;
   /** Lo que no se ve en la lista. */
   ocultas = leerOcultas();
   /** Cuantos hay de cada (sin filtrar). */
