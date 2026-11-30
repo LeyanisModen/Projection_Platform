@@ -178,8 +178,10 @@
 .project-status { color: var(--muted); font-size: 12px; }
 .estado-fabricando .project-status { color: var(--accent-dark); font-weight: 600; }
 .estado-finalizado .project-status { color: var(--ok); }
-.project-actions { display: flex; gap: 2px; }
-.project-icon { display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer; }
+/* El dibujo del primer icono, a plomo con el nombre (el boton deja 5 px a cada lado),
+   y la fila sin meterse en el donut aunque esten todos los iconos. */
+.project-actions { display: flex; gap: 2px; margin-left: -5px; }
+.project-icon { display: inline-grid; place-items: center; width: 28px; height: 32px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer; }
 .project-icon:hover:not(:disabled) { color: var(--ink); background: var(--surface-2); }
 .project-icon svg { width: 18px; height: 18px; }
 .project-icon-disabled, .project-icon:disabled { opacity: 0.35; cursor: default; }
