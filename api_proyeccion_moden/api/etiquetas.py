@@ -58,9 +58,10 @@ def _recortado(texto, fuente, tam, ancho):
 
 
 def datos_etiquetas(proyecto):
-    """Una fila por modulo, en orden de bastidor y posicion: lo que va en cada etiqueta."""
-    from .planning import fecha_de_montaje
+    """Una fila por modulo, en orden de bastidor y posicion: lo que va en cada etiqueta.
 
+    Sin fecha de montaje: cambia mucho y la etiqueta, ya pegada, no se actualiza.
+    """
     modulos = list(
         proyecto.modulos.select_related('grupo_bastidor__dividido_de').prefetch_related('detalles_fase')
     )
@@ -76,8 +77,7 @@ def datos_etiquetas(proyecto):
         indice = grupo.indice if grupo else (modulo.num_bastidor or 10 ** 6)
         return (indice, grupo.sufijo if grupo else '', modulo.orden_intra or 0, modulo.nombre)
 
-    montaje = fecha_de_montaje(proyecto)
-    edificio = proyecto.edificio.nombre if proyecto.edificio_id else None
+    edificio =proyecto.edificio.nombre if proyecto.edificio_id else None
     ferralla = (proyecto.usuario.first_name or proyecto.usuario.username) if proyecto.usuario_id else None
     filas = []
     for modulo in sorted(modulos, key=orden):
@@ -95,7 +95,6 @@ def datos_etiquetas(proyecto):
             'edificio': edificio,
             'planta': proyecto.planta_etiqueta,
             'ferralla': ferralla,
-            'montaje': montaje.strftime('%d/%m/%Y') if montaje else None,
             'modulo': modulo.nombre,
             'bastidor': bastidor,
             'posicion': modulo.orden_intra or None,
@@ -148,7 +147,8 @@ def _dibujar(lienzo, fila):
             lienzo.setFont(NORMAL, 7.5)
             lienzo.drawRightString(ANCHO - MARGEN, arriba - 50, posicion)
 
-    # Codigo de barras (en negro puro, para el lector) con su texto y, a la derecha, el peso.
+    # Codigo de barras (en negro puro, para el lector) con su texto y, a la derecha, el peso
+    # a media altura de las barras.
     barras = code128.Code128(fila['codigo'], barHeight=16 * mm, barWidth=0.38 * mm, humanReadable=False, quiet=False)
     base = MARGEN + 9
     lienzo.setFillColor(NEGRO)
@@ -159,11 +159,7 @@ def _dibujar(lienzo, fila):
     lienzo.setFillColor(TINTA)
     if fila['peso']:
         lienzo.setFont(NEGRITA, 13)
-        lienzo.drawRightString(ANCHO - MARGEN, base + 22, fila['peso'])
-    if fila['montaje']:
-        lienzo.setFillColor(GRIS)
-        lienzo.setFont(NORMAL, 7)
-        lienzo.drawRightString(ANCHO - MARGEN, base + 9, f"Montaje {fila['montaje']}")
+        lienzo.drawRightString(ANCHO - MARGEN, base + 8 * mm - 4.5, fila['peso'])
     lienzo.setFillColor(GRIS)
     lienzo.setFont(NEGRITA, 7)
     lienzo.drawRightString(ANCHO - MARGEN, MARGEN, 'mod:en')

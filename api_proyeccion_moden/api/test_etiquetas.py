@@ -64,10 +64,12 @@ class EtiquetasYResumenKilosTests(APITestCase):
         ])
         primera = filas[0]
         self.assertEqual(
-            (primera['proyecto'], primera['edificio'], primera['planta'], primera['ferralla'], primera['montaje'],
+            (primera['proyecto'], primera['edificio'], primera['planta'], primera['ferralla'],
              primera['peso'], primera['codigo']),
-            ('ARKAIATE_P03', 'Arkaiate', 'P3', 'Hierros Sanchos', '18/01/2027', '1.234,5 kg', codigo_de(self.m1)),
+            ('ARKAIATE_P03', 'Arkaiate', 'P3', 'Hierros Sanchos', '1.234,5 kg', codigo_de(self.m1)),
         )
+        # La fecha de montaje no va: cambia mucho y la etiqueta pegada no se actualiza.
+        self.assertNotIn('montaje', primera)
         self.assertEqual(codigo_de(self.m1), f'MD{self.m1.pk:06d}')
         # Sin los pesos de las dos fases, sin peso.
         self.assertIsNone(filas[1]['peso'])
