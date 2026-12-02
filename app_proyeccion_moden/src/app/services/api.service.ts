@@ -1101,6 +1101,8 @@ export interface ProductionStatsResponse {
         /** Ritmos sobre las horas de trabajo, no diluidos en las de turno. */
         modulos_por_hora_trabajo?: number;
         kg_por_hora_trabajo?: number;
+        /** Con un proyecto o edificio elegido: suma de la parte de cada dia dedicada a el. */
+        dias_dedicados?: number;
     };
     por_mesa: ProductionStatsMesa[];
     por_dia: ProductionStatsDay[];

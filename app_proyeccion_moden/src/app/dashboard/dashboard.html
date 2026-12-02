@@ -168,7 +168,7 @@
                                     </span>
                                 </div>
                                 }
-                                <div class="stats-kpi stats-kpi-media" [title]="resumen?.porHora ? 'Módulos por hora, contando solo las horas con producción' : 'Módulos por día, contando solo los días con producción'">
+                                <div class="stats-kpi stats-kpi-media" [title]="resumen?.porHora ? 'Módulos por hora, contando solo las horas con producción' : resumen?.mediaDedicada ? 'Módulos por día, contando solo la parte de cada día dedicada a lo elegido' : 'Módulos por día, contando solo los días con producción'">
                                     <span class="stats-kpi-label">{{ resumen?.porHora ? 'Media por hora' : 'Media diaria' }}</span>
                                     <span class="stats-kpi-value">{{ (resumen?.media | number:'1.0-1') ?? '—' }} <small>{{ resumen?.porHora ? 'mód./hora' : 'mód./día' }}</small></span>
                                 </div>
