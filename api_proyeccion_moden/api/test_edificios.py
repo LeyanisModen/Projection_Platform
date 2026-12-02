@@ -22,6 +22,9 @@ class LeerNombreTests(SimpleTestCase):
             'VAL946_B1_PSS': ('VAL946_B1', PlantaTipo.SEMISOTANO, None),
             'VAL946_BA_PM': ('VAL946_BA', PlantaTipo.ENTREPLANTA, None),
             'VAL946_BA_PC': ('VAL946_BA', PlantaTipo.CUBIERTA, None),
+            'ZORROZAURRE6.1_CUB': ('ZORROZAURRE6.1', PlantaTipo.CUBIERTA, None),
+            'VAL946_B1_CAS': ('VAL946_B1', PlantaTipo.CASETON, None),
+            'VAL946_B1_cas2': ('VAL946_B1', PlantaTipo.CASETON, 2),
         }
         for nombre, esperado in casos.items():
             self.assertEqual(leer_nombre(nombre), esperado, nombre)

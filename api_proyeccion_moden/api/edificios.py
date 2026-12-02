@@ -42,7 +42,8 @@ MAX_PASTILLAS = 20
 MAX_DIAS = 250
 
 _NOMBRE = re.compile(
-    r'^(?P<obra>.+?)(?:_B(?P<bloque>[A-Za-z0-9]{1,4}))?_P(?P<planta>SS|S\d{1,2}|B|M\d{0,2}|C\d{0,2}|\d{1,3})$',
+    r'^(?P<obra>.+?)(?:_B(?P<bloque>[A-Za-z0-9]{1,4}))?'
+    r'_(?:P(?P<planta>SS|S\d{1,2}|B|M\d{0,2}|C\d{0,2}|\d{1,3})|(?P<arriba>CUB|CAS)(?P<arriba_n>\d{0,2}))$',
     re.IGNORECASE,
 )
 
@@ -52,8 +53,13 @@ def leer_nombre(nombre):
     m = _NOMBRE.match((nombre or '').strip())
     if not m:
         return None
-    obra, bloque, planta = m.group('obra'), m.group('bloque'), m.group('planta').upper()
+    obra, bloque = m.group('obra'), m.group('bloque')
     edificio = f'{obra}_B{bloque.upper()}' if bloque else obra
+    if m.group('arriba'):
+        # _CUB y _CAS: como suelen nombrar la cubierta y el caseton.
+        tipo = PlantaTipo.CUBIERTA if m.group('arriba').upper() == 'CUB' else PlantaTipo.CASETON
+        return edificio, tipo, int(m.group('arriba_n')) if m.group('arriba_n') else None
+    planta = m.group('planta').upper()
     if planta == 'SS':
         return edificio, PlantaTipo.SEMISOTANO, None
     if planta.startswith('S'):
@@ -138,12 +144,12 @@ MEDIDAS = ('metros', 'modulos')
 
 def codigo_por_defecto(tipo, numero):
     """Lo que pone la planta en el nombre de sus proyectos, con la convencion de
-    la oficina (_P3, _PB, _PS1, _PSS, _PM1, _PC); el caseton no tiene, _PCT."""
+    la oficina (_P3, _PB, _PS1, _PSS, _PM1, _CUB, _CAS)."""
     n = '' if numero is None else str(numero)
     return {
         PlantaTipo.SOTANO: f'PS{n}', PlantaTipo.SEMISOTANO: 'PSS', PlantaTipo.BAJA: 'PB',
-        PlantaTipo.ENTREPLANTA: f'PM{n}', PlantaTipo.PLANTA: f'P{n}', PlantaTipo.CUBIERTA: f'PC{n}',
-        PlantaTipo.CASETON: f'PCT{n}',
+        PlantaTipo.ENTREPLANTA: f'PM{n}', PlantaTipo.PLANTA: f'P{n}', PlantaTipo.CUBIERTA: f'CUB{n}',
+        PlantaTipo.CASETON: f'CAS{n}',
     }.get(tipo, 'P')
 
 

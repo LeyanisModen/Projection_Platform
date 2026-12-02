@@ -58,8 +58,9 @@ describe('EditorEdificioComponent', () => {
     expect(modulosDe(null)).toBeNull();
     expect([nombrePlanta('SOTANO', 2), nombrePlanta('BAJA', null), nombrePlanta('PLANTA', 3), nombrePlanta('CASETON', null)])
       .toEqual(['Sótano -2', 'Planta baja', 'Planta 3', 'Casetón']);
-    expect([codigoPorDefecto('SOTANO', 1), codigoPorDefecto('BAJA', null), codigoPorDefecto('PLANTA', 3), codigoPorDefecto('CUBIERTA', null)])
-      .toEqual(['PS1', 'PB', 'P3', 'PC']);
+    expect([codigoPorDefecto('SOTANO', 1), codigoPorDefecto('BAJA', null), codigoPorDefecto('PLANTA', 3), codigoPorDefecto('CUBIERTA', null),
+      codigoPorDefecto('CASETON', null)])
+      .toEqual(['PS1', 'PB', 'P3', 'CUB', 'CAS']);
     const orden = [['CASETON', null], ['PLANTA', 2], ['SOTANO', 1], ['BAJA', null], ['SOTANO', 2], ['CUBIERTA', null]] as const;
     expect([...orden].sort((a, b) => ordenPlanta(a[0], a[1]) - ordenPlanta(b[0], b[1])).map(([t, n]) => nombrePlanta(t, n)))
       .toEqual(['Sótano -2', 'Sótano -1', 'Planta baja', 'Planta 2', 'Cubierta', 'Casetón']);
@@ -74,7 +75,7 @@ describe('EditorEdificioComponent', () => {
     expect(componente.plantas.map(p => p.dias)).toEqual([0, 5, 5, 5, 5]);
     componente.cambiarSotanos(2);
     expect(filas()).toEqual(['Sótano -2', 'Sótano -1', 'Planta baja', 'Planta 1', 'Planta 2', 'Planta 3', 'Cubierta', 'Casetón']);
-    expect(componente.plantas.map(p => p.codigo)).toEqual(['PS2', 'PS1', 'PB', 'P1', 'P2', 'P3', 'PC', 'PCT']);
+    expect(componente.plantas.map(p => p.codigo)).toEqual(['PS2', 'PS1', 'PB', 'P1', 'P2', 'P3', 'CUB', 'CAS']);
     // Sotano si, baja no: se quita a mano y se puede volver a poner.
     componente.quitar(2);
     expect(componente.faltan()).toEqual(['BAJA']);
@@ -140,7 +141,7 @@ describe('EditorEdificioComponent', () => {
       ['PLANTA', 1, 'P1', 0, [['1', 0, 340, 40]]],
       ['PLANTA', 2, 'P2', 5, [['1', 0, 255, null], ['B.2', 2, 85, null]]],
       ['PLANTA', 3, 'P3', 5, [['1', 0, 255, null], ['B.2', 2, 85, null]]],
-      ['CUBIERTA', null, 'PC', 5, [['1', 0, 42.5, null], ['B.2', 2, 42.5, null]]],
+      ['CUBIERTA', null, 'CUB', 5, [['1', 0, 42.5, null], ['B.2', 2, 42.5, null]]],
       ['CASETON', null, 'CASETON', 5, [['1', 0, null, null], ['B.2', 2, null, null]]],
     ]);
   });

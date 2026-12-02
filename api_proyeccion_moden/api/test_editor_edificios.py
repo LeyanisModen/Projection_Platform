@@ -153,14 +153,14 @@ class EditorEdificiosTests(APITestCase):
             list(Proyecto.objects.filter(edificio_id=respuesta.data['id']).order_by('fecha_montaje', 'pastilla_orden')
                  .values_list('nombre', 'planta_tipo', 'planta_numero', 'modulos_previstos')),
             [('ZorrozaurreRZ6.1_PS1', 'SOTANO', 1, 30), ('ZorrozaurreRZ6.1_P2_A', 'PLANTA', 2, 12),
-             ('ZorrozaurreRZ6.1_P2_B.2', 'PLANTA', 2, 20), ('ZorrozaurreRZ6.1_PC', 'CUBIERTA', None, 8),
+             ('ZorrozaurreRZ6.1_P2_B.2', 'PLANTA', 2, 20), ('ZorrozaurreRZ6.1_CUB', 'CUBIERTA', None, 8),
              ('ZorrozaurreRZ6.1_CASETON', 'CASETON', None, 2)],
         )
         # Se vuelve a leer igual: tipo, codigo y modulos de cada pastilla.
         datos = respuesta.data
         self.assertEqual(datos['medida'], 'modulos')
         self.assertEqual([(p['tipo'], p['numero'], p['codigo'], [x['modulos'] for x in p['pastillas']]) for p in datos['plantas']], [
-            ('SOTANO', 1, 'PS1', [30]), ('PLANTA', 2, 'P2', [12, 20]), ('CUBIERTA', None, 'PC', [8]),
+            ('SOTANO', 1, 'PS1', [30]), ('PLANTA', 2, 'P2', [12, 20]), ('CUBIERTA', None, 'CUB', [8]),
             ('CASETON', None, 'CASETON', [2]),
         ])
         # Por superficie, cada pastilla con la suya.

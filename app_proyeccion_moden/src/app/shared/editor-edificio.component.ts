@@ -66,7 +66,7 @@ export function modulosDe(metros: number | null): number | null {
   return metros ? Math.max(1, Math.round(metros / METROS_POR_MODULO)) : null;
 }
 
-/** Lo que pone la planta en el nombre de sus proyectos, como en la oficina (_P3, _PB, _PS1...). */
+/** Lo que pone la planta en el nombre de sus proyectos, como en la oficina (_P3, _PB, _PS1, _CUB, _CAS...). */
 export function codigoPorDefecto(tipo: string, numero: number | null): string {
   const n = numero ?? '';
   switch (tipo) {
@@ -75,8 +75,8 @@ export function codigoPorDefecto(tipo: string, numero: number | null): string {
     case 'BAJA': return 'PB';
     case 'ENTREPLANTA': return `PM${n}`;
     case 'PLANTA': return `P${n}`;
-    case 'CUBIERTA': return `PC${n}`;
-    case 'CASETON': return `PCT${n}`;
+    case 'CUBIERTA': return `CUB${n}`;
+    case 'CASETON': return `CAS${n}`;
     default: return 'P';
   }
 }
