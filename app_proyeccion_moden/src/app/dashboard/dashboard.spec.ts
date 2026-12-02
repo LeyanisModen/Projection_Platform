@@ -415,7 +415,7 @@ describe('Dashboard', () => {
       expect(vista.peso[0].values).toEqual([130, 130, 0, 130, 0]);
       expect(vista.peso[0].prev).toBe(130);
       expect(component.statsResumen()).toEqual({
-        porHora: false, media: 7 / 3,
+        porHora: false, media: 7 / 3, mediaDedicada: false,
         mejor: {modulos: 3, label: 'Lun 14'}, kgPorModulo: 0, dificultadMedia: 0, pesoTotal: 0,
       });
 
@@ -429,6 +429,44 @@ describe('Dashboard', () => {
         .toEqual(['6', '130', '90']);
       expect(filas[1].querySelector('.stats-diferencia')?.classList.contains('is-bajo')).toBe(true);
       expect(filas[0].querySelector('.stats-diferencia')?.classList.contains('is-ok')).toBe(true);
+    });
+
+    it('counts only what was done for the chosen building: no zero days and the mean over its days', () => {
+      const dia = (fecha: string, modulos: number): ProductionStatsDay => ({
+        fecha, modulos_completados: modulos, fases_completadas: modulos * 2, peso_total_kg: 0, peso_malla_inicial_kg: 0,
+        peso_malla_final_kg: 0, desperdicio_kg: 0, cantidad_cortes: 0, cantidad_refuerzos: 0, cantidad_zunchos: 0,
+        cantidad_separadores: 0, cantidad_punzos: 0, dificultad_total: 0,
+      });
+      // Del lunes 14 al viernes 18: el edificio solo se fabrico el lunes y, a medias, el jueves.
+      stats.range = {from: '2026-09-14', to: '2026-09-18', working_days: 5};
+      stats.totals.modulos_completados = 30;
+      stats.totals.dias_dedicados = 1.5;
+      stats.por_dia = [dia('2026-09-14', 20), dia('2026-09-17', 10)];
+      stats.contexto = {anterior: [dia('2026-09-09', 6)], siguiente: []};
+      stats.proyecto = {
+        tipo: 'edificio', id: 3, nombre: 'OBRA_A', modulos_total: 100, modulos_completados: 30, fecha_montaje: null,
+      };
+      component.statsFrom = '2026-09-14';
+      component.statsTo = '2026-09-18';
+
+      const vista = component.statsVista()!;
+      // El martes, el miercoles y el viernes se fabrico otra cosa: no salen a cero.
+      expect(vista.labels).toEqual(['Lun 14', 'Jue 17']);
+      expect(vista.modulos[0].values).toEqual([20, 10]);
+      // La linea viene del ultimo dia con algo suyo, no del viernes anterior a cero.
+      expect(vista.modulos[0].prev).toBe(6);
+      const resumen = component.statsResumen()!;
+      expect([resumen.media, resumen.mediaDedicada]).toEqual([20, true]);
+      render();
+      expect(fixture.nativeElement.querySelector('.stats-kpi-media').getAttribute('title'))
+        .toBe('Módulos por día, contando solo la parte de cada día dedicada a lo elegido');
+
+      // Sin nada elegido, como siempre: todos los laborables y la media de los dias con produccion.
+      stats.proyecto = null;
+      delete stats.totals.dias_dedicados;
+      component.statsData = {...stats};
+      expect(component.statsVista()!.labels).toEqual(['Lun 14', 'Mar 15', 'Mié 16', 'Jue 17', 'Vie 18']);
+      expect(component.statsResumen()!.media).toBe(15);
     });
 
     it('lists every finished module with its mesas, hours, minutes and weight', () => {

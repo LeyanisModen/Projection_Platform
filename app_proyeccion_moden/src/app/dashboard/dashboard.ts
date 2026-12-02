@@ -126,6 +126,8 @@ export interface StatsResumen {
   /** Vista de un dia: media y mejor van por hora, no por dia. */
   porHora: boolean;
   media: number | null;
+  /** La media por dia cuenta solo la parte de cada dia dedicada a lo elegido. */
+  mediaDedicada: boolean;
   mejor: { modulos: number; label: string } | null;
   kgPorModulo: number | null;
   dificultadMedia: number | null;
@@ -2661,6 +2663,10 @@ export class Dashboard implements OnInit, OnDestroy {
       return buckets;
     }
 
+    // Con un proyecto o edificio elegido, lo pasado sin nada suyo no sale a cero
+    // (se fabrico otra cosa o nada): no es lo que se hizo con el.
+    const soloLoElegido = !!data.proyecto;
+
     if (dayCount <= 45) {
       // Por dia hasta mes y medio (una linea lo aguanta bien): sin fines de
       // semana, salvo que se haya trabajado.
@@ -2671,6 +2677,7 @@ export class Dashboard implements OnInit, OnDestroy {
         const iso = this.toLocalIsoDate(d);
         const found = byDate.get(iso);
         if (!this.isWorkingDay(d) && !found) continue;
+        if (soloLoElegido && !found && iso < todayIso) continue;
         buckets.push({
           key: iso,
           label: this.dayLabel(iso),
@@ -2698,11 +2705,12 @@ export class Dashboard implements OnInit, OnDestroy {
       let tiSum = 0, tiN = 0, tsSum = 0, tsN = 0;
       let hTurno: number | null = null, hTrabajo: number | null = null, hMuertas: number | null = null;
       let hFuera: number | null = null, estimado = false;
-      let diasTurno = 0, diasSinRegistro = 0;
+      let diasTurno = 0, diasSinRegistro = 0, algoSuyo = false;
       const d = new Date(segStart);
       while (d <= segEnd) {
         const found = byDate.get(this.toLocalIsoDate(d));
         if (found) {
+          algoSuyo = true;
           modulos += found.modulos_completados || 0;
           if (typeof found.horas_trabajo === 'number') {
             hTurno = (hTurno ?? 0) + (found.horas_turno ?? 0);
@@ -2739,6 +2747,10 @@ export class Dashboard implements OnInit, OnDestroy {
       }
 
       const segStartIso = this.toLocalIsoDate(segStart);
+      if (soloLoElegido && !algoSuyo && this.toLocalIsoDate(segEnd) < todayIso) {
+        cursor.setDate(cursor.getDate() + 7);
+        continue;
+      }
       buckets.push({
         key: this.toLocalIsoDate(weekStart),
         label: `S${this.getIsoWeek(weekStart)}`,
@@ -2787,14 +2799,18 @@ export class Dashboard implements OnInit, OnDestroy {
       d.setDate(d.getDate() + delta);
       return d;
     };
+    // Con un proyecto o edificio elegido, el vecino es el dia (o la semana) con
+    // algo suyo mas cercano: los dias sin nada suyo no salen, tampoco a cero.
+    const soloLoElegido = !!this.statsData?.proyecto;
     const sumar = (start: Date, days: number): StatsVecino | null => {
       // Lo que aun no ha pasado no es un cero: no hay linea hacia ahi.
       if (this.toLocalIsoDate(start) > todayIso) return null;
       let modulos = 0, peso = 0, desperdicio = 0, dificultad = 0;
-      let tiSum = 0, tiN = 0, tsSum = 0, tsN = 0;
+      let tiSum = 0, tiN = 0, tsSum = 0, tsN = 0, algoSuyo = false;
       for (let k = 0; k < days; k++) {
         const found = dias.get(this.toLocalIsoDate(mover(start, k)));
         if (!found) continue;
+        algoSuyo = true;
         modulos += found.modulos_completados || 0;
         peso += this.pesoTotal(found);
         desperdicio += found.desperdicio_kg || 0;
@@ -2810,6 +2826,7 @@ export class Dashboard implements OnInit, OnDestroy {
           tsN += w;
         }
       }
+      if (soloLoElegido && !algoSuyo) return null;
       return {
         modulos, peso, dificultad,
         desperdicio_pct: peso > 0 ? (desperdicio / peso) * 100 : null,
@@ -2817,6 +2834,16 @@ export class Dashboard implements OnInit, OnDestroy {
         tiempo_superior: tsN ? tsSum / tsN : null,
       };
     };
+    if (granularity === 'day' && soloLoElegido) {
+      const antes = ctx.anterior.filter(d => d.fecha < this.toLocalIsoDate(from));
+      const despues = ctx.siguiente.filter(d => d.fecha > this.toLocalIsoDate(to));
+      const ultimo = antes.length ? antes[antes.length - 1] : null;
+      const primero = despues.length ? despues[0] : null;
+      return {
+        prev: ultimo ? sumar(this.parseIsoDate(ultimo.fecha)!, 1) : null,
+        next: primero ? sumar(this.parseIsoDate(primero.fecha)!, 1) : null,
+      };
+    }
     if (granularity === 'day') {
       let prev = mover(from, -1);
       for (let i = 0; i < 14 && !this.isWorkingDay(prev); i++) prev = mover(prev, -1);
@@ -2951,10 +2978,16 @@ export class Dashboard implements OnInit, OnDestroy {
     const mejor = conProduccion.reduce<typeof conProduccion[number] | null>(
       (best, p) => !best || p.modulos > best.modulos ? p : best, null);
     const producido = this.pesoTotal(data.totals);
+    // Con un proyecto o edificio elegido, por los dias dedicados a el: un dia
+    // en que solo se hizo un poco suyo cuenta solo esa parte.
+    const dedicados = data.totals.dias_dedicados;
+    const mediaDedicada = !porHora && typeof dedicados === 'number' && dedicados > 0;
 
     return {
       porHora,
-      media: conProduccion.length ? modulos / conProduccion.length : null,
+      media: mediaDedicada ? modulos / (dedicados as number)
+        : conProduccion.length ? modulos / conProduccion.length : null,
+      mediaDedicada,
       mejor,
       kgPorModulo: modulos > 0 ? producido / modulos : null,
       dificultadMedia: modulos > 0 ? (data.totals.dificultad_total || 0) / modulos : null,

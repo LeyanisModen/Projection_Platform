@@ -7093,6 +7093,9 @@ class ProductionStatsView(APIView):
         working_seconds = 0.0
         # Segundos trabajados por las personas de cada turno (fijas).
         working_person_seconds = 0.0
+        # Lo mismo por dia: con un proyecto o edificio elegido, cada dia cuenta su parte.
+        segundos_turno_dia = {}
+        segundos_persona_dia = {}
         # Con un turno elegido, lo trabajado fuera de turno se atribuye al tramo
         # mas cercano (como los modulos): cada hueco entre turnos se reparte a
         # medias entre el que acaba de terminar y el que va a empezar (en tiempo
@@ -7135,6 +7138,11 @@ class ProductionStatsView(APIView):
                 trabajado = (min(tramo.fin, ahora) - tramo.inicio).total_seconds()
                 working_seconds += trabajado
                 working_person_seconds += trabajado * tramo.turno.personas
+                clave_dia = tramo.dia_fin.isoformat()
+                segundos_turno_dia[clave_dia] = segundos_turno_dia.get(clave_dia, 0.0) + trabajado
+                segundos_persona_dia[clave_dia] = (
+                    segundos_persona_dia.get(clave_dia, 0.0) + trabajado * tramo.turno.personas
+                )
             if single_day:
                 # La grafica, de una hora antes a la hora en que acaba.
                 hora = timezone.localtime(tramo.inicio, current_tz).replace(minute=0, second=0, microsecond=0)
@@ -7169,6 +7177,11 @@ class ProductionStatsView(APIView):
                     trabajado = (min(corte, ahora) - cursor).total_seconds()
                     working_seconds += trabajado
                     working_person_seconds += trabajado * tramo.turno.personas
+                    clave_dia = fecha.isoformat()
+                    segundos_turno_dia[clave_dia] = segundos_turno_dia.get(clave_dia, 0.0) + trabajado
+                    segundos_persona_dia[clave_dia] = (
+                        segundos_persona_dia.get(clave_dia, 0.0) + trabajado * tramo.turno.personas
+                    )
                 if single_day:
                     hora = timezone.localtime(cursor, current_tz).replace(minute=0, second=0, microsecond=0)
                     while hora < corte:
@@ -7189,6 +7202,60 @@ class ProductionStatsView(APIView):
             dia['horas'] = round(dia['horas'], 2)
             dia.setdefault('objetivo', 0.0)
         working_days = len(dias_rango)
+
+        # Con un proyecto o edificio elegido, de cada dia solo cuenta la parte
+        # dedicada a lo elegido: sus paneles hechos ese dia entre todos los de
+        # la ferralla. Asi los dias en que se fabrico otra cosa (o nada) no
+        # diluyen sus horas ni sus ritmos. Sin eleccion, None: todo entero.
+        parte_dia = None
+        parte_mesa = None
+        if alcance_ids is not None:
+            alcance = set(alcance_ids)
+            paneles_qs = MesaQueueItem.objects.filter(
+                status=MesaQueueStatus.HECHO, done_at__isnull=False, mesa__isnull=False,
+                done_at__gte=from_dt - timedelta(days=1), done_at__lt=to_dt_exclusive + timedelta(days=1),
+            )
+            if ferralla_vista is not None:
+                paneles_qs = paneles_qs.filter(mesa__usuario=ferralla_vista)
+            elif profile_user is not None:
+                paneles_qs = paneles_qs.filter(mesa__usuario=profile_user)
+            todos_dia, suyos_dia, todos_mesa, suyos_mesa = {}, {}, {}, {}
+            for hecho_at, proyecto_panel, mesa_panel in paneles_qs.values_list(
+                'done_at', 'modulo__proyecto_id', 'mesa_id',
+            ):
+                if not en_rango(hecho_at):
+                    continue
+                fecha_panel = dia_iso(hecho_at)
+                todos_dia[fecha_panel] = todos_dia.get(fecha_panel, 0) + 1
+                todos_mesa[mesa_panel] = todos_mesa.get(mesa_panel, 0) + 1
+                if proyecto_panel in alcance:
+                    suyos_dia[fecha_panel] = suyos_dia.get(fecha_panel, 0) + 1
+                    suyos_mesa[mesa_panel] = suyos_mesa.get(mesa_panel, 0) + 1
+            parte_dia = {}
+            for fecha_panel in set(todos_dia) | set(por_dia):
+                suyos = suyos_dia.get(fecha_panel, 0)
+                todos = todos_dia.get(fecha_panel, 0)
+                if not suyos:
+                    # Modulos terminados sin pasar por las mesas: dos paneles cada uno
+                    # (sin ningun panel de la ferralla ese dia, el dia entero).
+                    suyos = 2 * por_dia.get(fecha_panel, {}).get('modulos_completados', 0)
+                    todos += suyos
+                if suyos:
+                    parte_dia[fecha_panel] = suyos / todos
+            parte_mesa = {mesa: suyos_mesa.get(mesa, 0) / n for mesa, n in todos_mesa.items() if n}
+            # Las horas de turno, solo la parte de cada dia.
+            working_seconds = sum(s * parte_dia.get(f, 0.0) for f, s in segundos_turno_dia.items())
+            working_person_seconds = sum(s * parte_dia.get(f, 0.0) for f, s in segundos_persona_dia.items())
+
+        def parte(fecha):
+            """La parte del dia que cuenta: entera si no hay nada elegido."""
+            return 1.0 if parte_dia is None else parte_dia.get(fecha, 0.0)
+
+        if parte_dia is not None:
+            totals['dias_dedicados'] = round(sum(
+                valor for fecha, valor in parte_dia.items()
+                if from_date.isoformat() <= fecha <= to_date.isoformat()
+            ), 2)
         working_hours = working_seconds / 3600.0
         # Sin turno, en orden de reloj; con un turno, en el orden del turno.
         horas_dia = [item['hora'] for item in eje_dia if item['hora'] in horas_dia] if eje_dia else sorted(horas_dia)
@@ -7246,11 +7313,23 @@ class ProductionStatsView(APIView):
                 if fecha not in dias_rango and fuera == 0:
                     # Ni turno ni trabajo: el dia no sale.
                     continue
+                parte_del_dia = parte(fecha)
+                if parte_del_dia <= 0:
+                    # Con algo elegido, un dia sin nada suyo ni cuenta ni sale.
+                    continue
+                if parte_del_dia < 1:
+                    desglose = {
+                        clave: valor * parte_del_dia if clave not in ('abre', 'cierra') else valor
+                        for clave, valor in desglose.items()
+                    }
+                    fuera *= parte_del_dia
                 for causa in causas:
                     causas[causa] += desglose[causa]
                 trabajo_total += desglose['trabajo'] + fuera
                 con_personas = ventanas_personas_dia.get(fecha, [])
-                trabajo_hombre_total += sum(actividad.trabajo_en(a, b) * personas for a, b, personas in con_personas)
+                trabajo_hombre_total += parte_del_dia * sum(
+                    actividad.trabajo_en(a, b) * personas for a, b, personas in con_personas
+                )
                 if fuera:
                     # Lo trabajado fuera de turno, con las personas del turno del dia
                     # o, sin turno ese dia, las del turno mas cercano.
@@ -7307,6 +7386,8 @@ class ProductionStatsView(APIView):
                 base = from_dt
                 horas_eje = [(f'{h:02d}', base + timedelta(hours=h)) for h in range(24)]
             ventanas_todas = [v for lista in ventanas_dia.values() for v in lista]
+            # Con algo elegido, cada hora cuenta la parte del dia dedicada a ello.
+            parte_hora = parte(from_date.isoformat())
             for etiqueta, inicio_hora in horas_eje:
                 fin_hora = inicio_hora + timedelta(hours=1)
                 turno_h = _solape(ventanas_todas, inicio_hora, fin_hora)
@@ -7319,6 +7400,11 @@ class ProductionStatsView(APIView):
                 # Las horas sin turno ni trabajo no salen en la grafica.
                 if not turno_h and not trabajo_h:
                     continue
+                if parte_hora <= 0:
+                    continue
+                turno_h *= parte_hora
+                trabajo_h *= parte_hora
+                trabajo_en_turno_h *= parte_hora
                 actividad_hora[etiqueta] = {
                     'minutos_turno': round(turno_h / 60.0, 1),
                     'minutos_trabajo': round(trabajo_h / 60.0, 1),
@@ -7392,7 +7478,10 @@ class ProductionStatsView(APIView):
                     **empty_totals(),
                 }
         for mesa in mesas_actividad:
-            # Las mesas apagadas no salen con el turno entero muerto.
+            # Las mesas apagadas no salen con el turno entero muerto; con algo
+            # elegido, tampoco las que no hicieron nada suyo.
+            if parte_mesa is not None and not parte_mesa.get(mesa.id):
+                continue
             if mesa.activa and mesa.id not in por_mesa and ventanas_dia:
                 por_mesa[mesa.id] = {
                     'mesa_id': mesa.id, 'mesa_nombre': mesa.nombre, 'tipo': mesa.tipo, 'indice': mesa.indice,
@@ -7406,6 +7495,15 @@ class ProductionStatsView(APIView):
             bucket['tiempo_medidos'] = resumen['medidos']
             if isinstance(mesa_id, int) and actividad is not None:
                 desglose_mesa = actividad.mesa_desglose(mesa_id, ventanas_periodo)
+                if parte_mesa is not None:
+                    # Solo la parte de la mesa dedicada a lo elegido (sus paneles
+                    # entre todos los que hizo en el periodo).
+                    parte_de_la_mesa = parte_mesa.get(mesa_id, 0.0)
+                    desglose_mesa = {
+                        **desglose_mesa,
+                        'trabajo': desglose_mesa['trabajo'] * parte_de_la_mesa,
+                        'muerto': desglose_mesa['muerto'] * parte_de_la_mesa,
+                    }
                 bucket['horas_trabajo'] = _h(desglose_mesa['trabajo'])
                 bucket['horas_muertas'] = _h(desglose_mesa['muerto'])
                 bucket['paradas'] = desglose_mesa['paradas']
