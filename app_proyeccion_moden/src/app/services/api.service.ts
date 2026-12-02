@@ -161,10 +161,12 @@ export interface PastillaEdificio {
     nombre: string;
     /** Dias laborables desde la pastilla anterior de su planta (la primera, 0). */
     dias: number;
+    /** Lo que se da de ella: sus metros cuadrados o sus modulos. */
+    metros?: number | null;
     proyecto?: string;
     fecha?: string | null;
     fecha_ferralla?: string | null;
-    modulos?: number;
+    modulos?: number | null;
     modulos_subidos?: number;
     en_estudio?: boolean;
 }
@@ -175,6 +177,8 @@ export interface PlantaEdificio {
     numero: number | null;
     etiqueta?: string;
     nombre?: string;
+    /** Lo que pone la planta en el nombre de sus proyectos (EDIFICIO_<codigo>). */
+    codigo?: string;
     metros: number | null;
     /** Dias laborables desde la primera pastilla de la planta anterior (la primera, 0). */
     dias: number;
@@ -190,6 +194,8 @@ export interface EdificioPlantas {
     fecha_inicio: string | null;
     /** Todo en estudio (o nuevo): se puede borrar entero. */
     en_estudio: boolean;
+    /** Cada forjado se da por su superficie o por sus modulos. */
+    medida?: 'metros' | 'modulos';
     plantas: PlantaEdificio[];
     metros_por_modulo?: number;
 }

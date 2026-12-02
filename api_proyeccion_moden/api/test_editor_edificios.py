@@ -138,6 +138,47 @@ class EditorEdificiosTests(APITestCase):
         self.assertFalse(Edificio.objects.filter(pk=datos['id']).exists())
         self.assertFalse(Proyecto.objects.filter(nombre__startswith='ARKAIATE').exists())
 
+    def test_sotanos_cubierta_y_caseton_con_su_codigo_punto_en_el_nombre_y_modulos_por_pastilla(self):
+        plantas = [
+            {'tipo': 'SOTANO', 'numero': 1, 'dias': 0, 'pastillas': [{'nombre': '1', 'modulos': 30}]},
+            {'tipo': 'PLANTA', 'numero': 2, 'dias': 5, 'pastillas': [
+                {'nombre': 'A', 'modulos': 12}, {'nombre': 'B.2', 'modulos': 20, 'dias': 3},
+            ]},
+            {'tipo': 'CUBIERTA', 'numero': None, 'dias': 5, 'pastillas': [{'nombre': '1', 'modulos': 8}]},
+            {'tipo': 'CASETON', 'numero': None, 'codigo': 'CASETON', 'dias': 5, 'pastillas': [{'nombre': '1', 'modulos': 2}]},
+        ]
+        respuesta = self.crear(nombre='ZorrozaurreRZ6.1', medida='modulos', plantas=plantas)
+        self.assertEqual(respuesta.status_code, 201, respuesta.data)
+        self.assertEqual(
+            list(Proyecto.objects.filter(edificio_id=respuesta.data['id']).order_by('fecha_montaje', 'pastilla_orden')
+                 .values_list('nombre', 'planta_tipo', 'planta_numero', 'modulos_previstos')),
+            [('ZorrozaurreRZ6.1_PS1', 'SOTANO', 1, 30), ('ZorrozaurreRZ6.1_P2_A', 'PLANTA', 2, 12),
+             ('ZorrozaurreRZ6.1_P2_B.2', 'PLANTA', 2, 20), ('ZorrozaurreRZ6.1_PC', 'CUBIERTA', None, 8),
+             ('ZorrozaurreRZ6.1_CASETON', 'CASETON', None, 2)],
+        )
+        # Se vuelve a leer igual: tipo, codigo y modulos de cada pastilla.
+        datos = respuesta.data
+        self.assertEqual(datos['medida'], 'modulos')
+        self.assertEqual([(p['tipo'], p['numero'], p['codigo'], [x['modulos'] for x in p['pastillas']]) for p in datos['plantas']], [
+            ('SOTANO', 1, 'PS1', [30]), ('PLANTA', 2, 'P2', [12, 20]), ('CUBIERTA', None, 'PC', [8]),
+            ('CASETON', None, 'CASETON', [2]),
+        ])
+        # Por superficie, cada pastilla con la suya.
+        datos['medida'] = 'metros'
+        datos['plantas'][1]['pastillas'][0]['metros'] = 85
+        datos['plantas'][1]['pastillas'][1]['metros'] = 170
+        respuesta = self.client.put(f"/api/edificios/{datos['id']}/plantas/", datos, format='json')
+        self.assertEqual(respuesta.status_code, 200, respuesta.data)
+        self.assertEqual(sorted(Proyecto.objects.filter(nombre__startswith='ZorrozaurreRZ6.1_P2').values_list('nombre', 'modulos_previstos')),
+                         [('ZorrozaurreRZ6.1_P2_A', 10), ('ZorrozaurreRZ6.1_P2_B.2', 20)])
+        for malo in (
+            [{'tipo': 'PLANTA', 'numero': None, 'pastillas': [{'nombre': '1'}]}],
+            [{'tipo': 'PLANTA', 'numero': 1, 'pastillas': [{'nombre': '1'}]},
+             {'tipo': 'CUBIERTA', 'codigo': 'p1', 'dias': 5, 'pastillas': [{'nombre': '1'}]}],
+            [{'tipo': 'PLANTA', 'numero': 1, 'codigo': 'CON ESPACIO', 'pastillas': [{'nombre': '1'}]}],
+        ):
+            self.assertEqual(self.crear(nombre='OTRO', plantas=malo).status_code, 400, malo)
+
     def test_un_edificio_hecho_por_nombres_se_lee_con_sus_plantas(self):
         edificio = Edificio.objects.create(nombre='ESNABIDE_27', usuario=self.ferralla)
         for tipo, numero, montaje in ((PlantaTipo.BAJA, None, date(2026, 9, 14)), (PlantaTipo.PLANTA, 1, date(2026, 9, 21))):

@@ -9,25 +9,31 @@ export const METROS_POR_MODULO = 8.5;
 export const DIAS_ENTRE_PLANTAS = 5;
 export const DIAS_ENTRE_PASTILLAS = 3;
 const DIAS_SEMANA = ['dom', 'lun', 'mar', 'mié', 'jue', 'vie', 'sáb'];
+// Nombres de edificio, codigos y pastillas: letras, numeros, _, - y . (sin espacios).
+const NOMBRE_VALIDO = /^[\p{L}\p{N}_.-]+$/u;
+
+export type Medida = 'metros' | 'modulos';
 
 /** Una pastilla en el editor: lo que se guarda y lo que ya se sabe de su forjado. */
 export interface FilaPastilla {
   id: number | null;
   nombre: string;
   dias: number;
+  metros: number | null;
+  modulos: number | null;
   /** El forjado ya esta en la ferralla: su nombre y sus modulos no cambian desde aqui. */
   real: boolean;
   proyecto: string | null;
   fechaFerralla: string | null;
-  modulos: number | null;
 }
 
 export interface FilaPlanta {
   tipo: string;
   numero: number | null;
-  etiqueta: string;
-  nombre: string;
-  metros: number | null;
+  /** Lo que pone la planta en el nombre de sus proyectos (EDIFICIO_<codigo>). */
+  codigo: string;
+  /** Puesto a mano: ya no sigue al tipo y el numero. */
+  codigoEditado: boolean;
   dias: number;
   pastillas: FilaPastilla[];
 }
@@ -60,7 +66,44 @@ export function modulosDe(metros: number | null): number | null {
   return metros ? Math.max(1, Math.round(metros / METROS_POR_MODULO)) : null;
 }
 
-/** Los cambios de una planta los heredan las siguientes que tenian lo mismo
+/** Lo que pone la planta en el nombre de sus proyectos, como en la oficina (_P3, _PB, _PS1...). */
+export function codigoPorDefecto(tipo: string, numero: number | null): string {
+  const n = numero ?? '';
+  switch (tipo) {
+    case 'SOTANO': return `PS${n}`;
+    case 'SEMISOTANO': return 'PSS';
+    case 'BAJA': return 'PB';
+    case 'ENTREPLANTA': return `PM${n}`;
+    case 'PLANTA': return `P${n}`;
+    case 'CUBIERTA': return `PC${n}`;
+    case 'CASETON': return `PCT${n}`;
+    default: return 'P';
+  }
+}
+
+/** Sotano -2, Planta baja, Planta 3, Cubierta, Casetón. */
+export function nombrePlanta(tipo: string, numero: number | null): string {
+  const n = numero === null ? '' : ` ${numero}`;
+  switch (tipo) {
+    case 'SOTANO': return `Sótano -${numero ?? 1}`;
+    case 'SEMISOTANO': return 'Semisótano';
+    case 'BAJA': return 'Planta baja';
+    case 'ENTREPLANTA': return `Entreplanta${n}`;
+    case 'PLANTA': return `Planta${n}`;
+    case 'CUBIERTA': return `Cubierta${n}`;
+    case 'CASETON': return `Casetón${n}`;
+    default: return 'Sin planta';
+  }
+}
+
+/** De abajo arriba: sotanos (el mas hondo primero), semisotano, baja, entreplanta, plantas, cubierta y caseton. */
+export function ordenPlanta(tipo: string, numero: number | null): number {
+  const grupo = ['SOTANO', 'SEMISOTANO', 'BAJA', 'ENTREPLANTA', 'PLANTA', 'CUBIERTA', 'CASETON'].indexOf(tipo);
+  const n = numero ?? 0;
+  return (grupo < 0 ? 9 : grupo) * 1000 + (tipo === 'SOTANO' ? 500 - n : n);
+}
+
+/** Lo que cambia en una planta lo heredan las siguientes que tenian lo mismo
  *  (crece con el edificio): de la planta ``desde`` en adelante, mientras
  *  ``valor`` de la siguiente sea ``antes``, se le pone ``despues``. */
 export function heredar<T>(plantas: FilaPlanta[], desde: number, valor: (p: FilaPlanta) => T | undefined,
@@ -71,13 +114,21 @@ export function heredar<T>(plantas: FilaPlanta[], desde: number, valor: (p: Fila
   }
 }
 
+/** Una pastilla nueva, sin forjado. */
+function pastillaNueva(nombre: string, dias: number, metros: number | null = null, modulos: number | null = null): FilaPastilla {
+  return { id: null, nombre, dias, metros, modulos, real: false, proyecto: null, fechaFerralla: null };
+}
+
 /**
- * Editor de edificios: nombre, ferralla, fecha de inicio y plantas; cada
- * planta con sus metros cuadrados y sus pastillas (cada pastilla es un
- * forjado). Las fechas van como dias laborables entre una y otra sumados al
- * inicio: al mover el inicio se mueve todo. Lo que se cambia en una planta lo
- * heredan las de encima que tenian lo mismo. Sirve para lo que esta en estudio
- * y para proyectos de verdad; se borra entero solo si todo esta en estudio.
+ * Editor de edificios: nombre, ferralla, inicio, cuantos sotanos y cuantas
+ * plantas. La lista va siempre de abajo arriba (sotanos -2, -1, planta baja,
+ * plantas, cubierta y caseton) y cualquier planta se puede quitar (un edificio
+ * que empieza en la planta 2). Cada planta con sus pastillas (cada pastilla es
+ * un forjado), y cada pastilla con sus metros cuadrados o sus modulos. Las
+ * fechas van como dias laborables entre una y otra sumados al inicio: al mover
+ * el inicio se mueve todo. Lo que se cambia en una planta lo heredan las de
+ * encima que tenian lo mismo. Sirve para lo que esta en estudio y para
+ * proyectos de verdad; se borra entero solo si todo esta en estudio.
  */
 @Component({
   selector: 'app-editor-edificio',
@@ -110,13 +161,21 @@ export function heredar<T>(plantas: FilaPlanta[], desde: number, valor: (p: Fila
         <label>Inicio
           <input type="date" class="field" name="inicio" [(ngModel)]="fechaInicio" required [disabled]="ocupado()">
         </label>
+        <label>Sótanos
+          <input type="number" class="field ee-corto" name="sotanos" min="0" max="20" step="1" [ngModel]="cuantos('SOTANO')"
+            (ngModelChange)="cambiarSotanos($event)" [disabled]="ocupado()">
+        </label>
         <label>Plantas
-          <input type="number" class="field ee-corto" name="cuantas" min="0" max="200" step="1" [ngModel]="plantas.length"
-            (ngModelChange)="cambiarCuantas($event)" [disabled]="ocupado()">
+          <input type="number" class="field ee-corto" name="cuantas" min="0" max="150" step="1" [ngModel]="cuantos('PLANTA')"
+            (ngModelChange)="cambiarPlantas($event)" [disabled]="ocupado()">
         </label>
         <label>Parcela (bastidores)
           <input type="number" class="field ee-corto" name="parcela" min="0" step="1" [(ngModel)]="parcela" placeholder="—" [disabled]="ocupado()">
         </label>
+        <span class="ee-medida" role="radiogroup" aria-label="Cómo se da cada forjado">
+          <label class="ee-check"><input type="radio" name="medida" value="metros" [(ngModel)]="medida" [disabled]="ocupado()"> m²</label>
+          <label class="ee-check"><input type="radio" name="medida" value="modulos" [(ngModel)]="medida" [disabled]="ocupado()"> Módulos</label>
+        </span>
         @if (!edificioId()) {
         <label class="ee-check"><input type="checkbox" name="estudio" [(ngModel)]="enEstudio" [disabled]="ocupado()"> En estudio</label>
         }
@@ -125,53 +184,82 @@ export function heredar<T>(plantas: FilaPlanta[], desde: number, valor: (p: Fila
       @if (plantas.length) {
       <div class="ee-tabla" role="table" aria-label="Plantas del edificio">
         <div class="ee-fila ee-cabecera" role="row">
-          <span role="columnheader">Planta</span><span role="columnheader">m²</span><span role="columnheader">Pastillas</span>
-          <span role="columnheader">Días</span><span role="columnheader">Montaje</span><span role="columnheader" class="ee-num">Módulos</span>
-          <span role="columnheader">Proyecto</span>
+          <span role="columnheader">Planta</span><span role="columnheader">Nombre</span><span role="columnheader">Pastillas</span>
+          <span role="columnheader">{{ medida === 'metros' ? 'm²' : 'Módulos' }}</span><span role="columnheader">Días</span>
+          <span role="columnheader">Montaje</span><span role="columnheader" class="ee-num">{{ medida === 'metros' ? 'Módulos' : '' }}</span>
+          <span role="columnheader">Proyecto</span><span role="columnheader"></span>
         </div>
         @for (planta of plantas; track $index; let i = $index) {
         <div class="ee-fila ee-planta" role="row">
-          <span class="ee-nombre" role="cell">{{ planta.nombre }}</span>
-          <span role="cell"><input type="number" class="field" min="0" step="1" [name]="'m' + i" [ngModel]="planta.metros"
-            (ngModelChange)="cambiarMetros(i, $event)" [disabled]="ocupado()" [attr.aria-label]="'Metros cuadrados de ' + planta.nombre"></span>
+          <span class="ee-nombre" role="cell">{{ nombrePlanta(planta.tipo, planta.numero) }}</span>
+          <span role="cell"><input type="text" class="field" maxlength="30" [name]="'c' + i" [ngModel]="planta.codigo"
+            (ngModelChange)="cambiarCodigo(i, $event)" [disabled]="ocupado()" [attr.aria-label]="'Nombre en el proyecto de ' + nombrePlanta(planta.tipo, planta.numero)"></span>
           <span role="cell"><input type="number" class="field" min="1" max="20" step="1" [name]="'p' + i" [ngModel]="planta.pastillas.length"
-            (ngModelChange)="cambiarPastillas(i, $event)" [disabled]="ocupado()" [attr.aria-label]="'Pastillas de ' + planta.nombre"></span>
+            (ngModelChange)="cambiarPastillas(i, $event)" [disabled]="ocupado()" [attr.aria-label]="'Pastillas de ' + nombrePlanta(planta.tipo, planta.numero)"></span>
+          @if (planta.pastillas.length === 1) {
+            <span role="cell"><input type="number" class="field" min="0" step="1" [name]="'m' + i + '-0'" [ngModel]="cantidad(i, 0)"
+              (ngModelChange)="cambiarCantidad(i, 0, $event)" [disabled]="ocupado() || bloqueada(i, 0)"
+              [attr.aria-label]="(medida === 'metros' ? 'Metros cuadrados de ' : 'Módulos de ') + nombrePlanta(planta.tipo, planta.numero)"></span>
+          } @else {
+            <span role="cell" class="ee-num ee-suma">{{ sumaPlanta(i) ?? '' }}</span>
+          }
           <span role="cell">
             @if (i) {
             <input type="number" class="field" min="0" max="250" step="1" [name]="'d' + i" [(ngModel)]="planta.dias"
-              [disabled]="ocupado()" [attr.aria-label]="'Días laborables desde la planta anterior: ' + planta.nombre">
+              [disabled]="ocupado()" [attr.aria-label]="'Días laborables desde la planta anterior: ' + nombrePlanta(planta.tipo, planta.numero)">
             } @else { <span class="meta">—</span> }
           </span>
           @if (planta.pastillas.length === 1) {
             <span role="cell">{{ diaCorto(fecha(i, 0)) }}@if (planta.pastillas[0].fechaFerralla; as suya) {<span class="meta"> · ferralla {{ diaCorto(suya) }}</span>}</span>
-            <span role="cell" class="ee-num">{{ modulos(i, 0) ?? '—' }}</span>
+            <span role="cell" class="ee-num">{{ medida === 'metros' ? (modulos(i, 0) ?? '—') : '' }}</span>
             <span role="cell" class="ee-proyecto" [class.ee-estudio]="!planta.pastillas[0].real">{{ proyecto(i, 0) }}</span>
           } @else {
             <span role="cell"></span>
-            <span role="cell" class="ee-num">{{ modulosPlanta(i) ?? '—' }}</span>
+            <span role="cell" class="ee-num">{{ medida === 'metros' ? (modulosPlanta(i) ?? '—') : '' }}</span>
             <span role="cell"></span>
           }
+          <span role="cell">
+            @if (!tieneReal(i)) {
+            <button type="button" class="btn-icon danger ee-quitar" (click)="quitar(i)" [disabled]="ocupado()"
+              title="Quitar esta planta" [attr.aria-label]="'Quitar ' + nombrePlanta(planta.tipo, planta.numero)">
+              <i class="fa fa-trash-o" aria-hidden="true"></i>
+            </button>
+            }
+          </span>
         </div>
         @if (planta.pastillas.length > 1) {
           @for (pastilla of planta.pastillas; track $index; let j = $index) {
           <div class="ee-fila ee-pastilla" role="row">
             <span role="cell" class="ee-sangria">Pastilla</span>
             <span role="cell"><input type="text" class="field" maxlength="20" [name]="'n' + i + '-' + j" [ngModel]="pastilla.nombre"
-              (ngModelChange)="cambiarNombre(i, j, $event)" [disabled]="ocupado()" [attr.aria-label]="'Nombre de la pastilla ' + (j + 1) + ' de ' + planta.nombre"></span>
+              (ngModelChange)="cambiarNombre(i, j, $event)" [disabled]="ocupado()" [attr.aria-label]="'Nombre de la pastilla ' + (j + 1) + ' de ' + nombrePlanta(planta.tipo, planta.numero)"></span>
             <span role="cell"></span>
+            <span role="cell"><input type="number" class="field" min="0" step="1" [name]="'m' + i + '-' + j" [ngModel]="cantidad(i, j)"
+              (ngModelChange)="cambiarCantidad(i, j, $event)" [disabled]="ocupado() || bloqueada(i, j)"
+              [attr.aria-label]="(medida === 'metros' ? 'Metros cuadrados de ' : 'Módulos de ') + nombrePlanta(planta.tipo, planta.numero) + ', pastilla ' + pastilla.nombre"></span>
             <span role="cell">
               @if (j) {
               <input type="number" class="field" min="0" max="250" step="1" [name]="'dp' + i + '-' + j" [ngModel]="pastilla.dias"
                 (ngModelChange)="cambiarDiasPastilla(i, j, $event)" [disabled]="ocupado()"
-                [attr.aria-label]="'Días laborables desde la pastilla anterior: ' + planta.nombre + ', pastilla ' + pastilla.nombre">
+                [attr.aria-label]="'Días laborables desde la pastilla anterior: ' + nombrePlanta(planta.tipo, planta.numero) + ', pastilla ' + pastilla.nombre">
               } @else { <span class="meta">—</span> }
             </span>
             <span role="cell">{{ diaCorto(fecha(i, j)) }}@if (pastilla.fechaFerralla; as suya) {<span class="meta"> · ferralla {{ diaCorto(suya) }}</span>}</span>
-            <span role="cell" class="ee-num">{{ modulos(i, j) ?? '—' }}</span>
+            <span role="cell" class="ee-num">{{ medida === 'metros' ? (modulos(i, j) ?? '—') : '' }}</span>
             <span role="cell" class="ee-proyecto" [class.ee-estudio]="!pastilla.real">{{ proyecto(i, j) }}</span>
+            <span role="cell"></span>
           </div>
           }
         }
+        }
+      </div>
+      }
+      @if (plantas.length && faltan().length) {
+      <div class="ee-anadir">
+        @for (tipo of faltan(); track tipo) {
+        <button type="button" class="btn btn-sm" (click)="anadir(tipo)" [disabled]="ocupado()">
+          <i class="fa fa-plus" aria-hidden="true"></i> {{ nombrePlanta(tipo, null) }}
+        </button>
         }
       </div>
       }
@@ -205,6 +293,7 @@ export class EditorEdificioComponent implements OnInit {
   readonly guardando = signal(false);
   readonly error = signal('');
   readonly diaCorto = diaCorto;
+  readonly nombrePlanta = nombrePlanta;
 
   nombre = '';
   usuario: number | null = null;
@@ -212,6 +301,7 @@ export class EditorEdificioComponent implements OnInit {
   parcela: number | null = null;
   enEstudio = true;
   borrable = true;
+  medida: Medida = 'metros';
   plantas: FilaPlanta[] = [];
   private festivos = new Set<string>();
 
@@ -247,18 +337,22 @@ export class EditorEdificioComponent implements OnInit {
     this.parcela = datos.parcela_bastidores;
     this.enEstudio = datos.en_estudio;
     this.borrable = datos.en_estudio;
-    this.plantas = datos.plantas.map(p => ({
-      tipo: p.tipo ?? 'PLANTA',
-      numero: p.numero,
-      etiqueta: p.etiqueta ?? `P${p.numero}`,
-      nombre: p.nombre ?? `Planta ${p.numero}`,
-      metros: p.metros,
-      dias: p.dias,
-      pastillas: p.pastillas.map(x => ({
-        id: x.id, nombre: x.nombre, dias: x.dias, real: x.en_estudio === false,
-        proyecto: x.proyecto ?? null, fechaFerralla: x.fecha_ferralla ?? null, modulos: x.modulos ?? null,
-      })),
-    }));
+    this.medida = datos.medida ?? 'metros';
+    this.plantas = datos.plantas.map(p => {
+      const tipo = p.tipo ?? 'PLANTA';
+      const porDefecto = codigoPorDefecto(tipo, p.numero);
+      return {
+        tipo,
+        numero: p.numero,
+        codigo: p.codigo ?? porDefecto,
+        codigoEditado: (p.codigo ?? porDefecto) !== porDefecto,
+        dias: p.dias,
+        pastillas: p.pastillas.map(x => ({
+          id: x.id, nombre: x.nombre, dias: x.dias, metros: x.metros ?? null, modulos: x.modulos ?? null,
+          real: x.en_estudio === false, proyecto: x.proyecto ?? null, fechaFerralla: x.fecha_ferralla ?? null,
+        })),
+      };
+    });
   }
 
   private cargarFestivos(): void {
@@ -279,38 +373,133 @@ export class EditorEdificioComponent implements OnInit {
     this.cargarFestivos();
   }
 
-  /** Mas plantas: copian la de abajo (superficie, pastillas y sus dias); menos: se quitan las de arriba. */
-  cambiarCuantas(valor: number | string): void {
-    const cuantas = Math.max(0, Math.min(200, Math.floor(Number(valor) || 0)));
-    if (cuantas < this.plantas.length) {
-      this.plantas = this.plantas.slice(0, cuantas);
-      return;
-    }
-    const plantas = [...this.plantas];
-    while (plantas.length < cuantas) {
-      const abajo = plantas[plantas.length - 1];
-      const numero = Math.max(0, ...plantas.filter(p => p.tipo === 'PLANTA').map(p => p.numero ?? 0)) + 1;
-      plantas.push({
-        tipo: 'PLANTA', numero, etiqueta: `P${numero}`, nombre: `Planta ${numero}`,
-        metros: abajo?.metros ?? null,
-        dias: plantas.length ? DIAS_ENTRE_PLANTAS : 0,
-        pastillas: (abajo?.pastillas ?? [{ nombre: '1', dias: 0 }]).map((x, j) => ({
-          id: null, nombre: x.nombre, dias: j ? x.dias : 0, real: false, proyecto: null, fechaFerralla: null, modulos: null,
-        })),
-      });
+  cuantos(tipo: string): number {
+    return this.plantas.filter(p => p.tipo === tipo).length;
+  }
+
+  /** Lo que falta de lo de siempre (cubierta, caseton y, con sotanos, la baja), para volver a ponerlo. */
+  faltan(): string[] {
+    const tipos = this.cuantos('SOTANO') ? ['BAJA', 'CUBIERTA', 'CASETON'] : ['CUBIERTA', 'CASETON'];
+    return tipos.filter(tipo => !this.plantas.some(p => p.tipo === tipo));
+  }
+
+  /** Una planta nueva como la de su mismo tipo mas cercana (o la de abajo): pastillas, nombres, dias y cantidades. */
+  private nueva(tipo: string, numero: number | null): FilaPlanta {
+    const orden = ordenPlanta(tipo, numero);
+    const abajo = [...this.plantas].reverse().find(p => ordenPlanta(p.tipo, p.numero) < orden);
+    const igual = this.plantas.filter(p => p.tipo === tipo)
+      .sort((a, b) => Math.abs(ordenPlanta(a.tipo, a.numero) - orden) - Math.abs(ordenPlanta(b.tipo, b.numero) - orden))[0];
+    const modelo = abajo ?? this.plantas[0];
+    return {
+      tipo, numero, codigo: codigoPorDefecto(tipo, numero), codigoEditado: false, dias: DIAS_ENTRE_PLANTAS,
+      pastillas: (modelo?.pastillas ?? [pastillaNueva('1', 0)]).map((x, j) => pastillaNueva(
+        x.nombre, j ? x.dias : 0, igual?.pastillas[j]?.metros ?? null, igual?.pastillas[j]?.modulos ?? null,
+      )),
+    };
+  }
+
+  /** De abajo arriba; la primera, sin dias desde la anterior. */
+  private ordenar(plantas: FilaPlanta[]): void {
+    plantas.sort((a, b) => ordenPlanta(a.tipo, a.numero) - ordenPlanta(b.tipo, b.numero));
+    if (plantas.length) plantas[0].dias = 0;
+    for (let i = 1; i < plantas.length; i++) {
+      if (!plantas[i].dias && plantas[i].pastillas.every(x => x.id === null)) plantas[i].dias = DIAS_ENTRE_PLANTAS;
     }
     this.plantas = plantas;
   }
 
-  cambiarMetros(i: number, valor: number | string | null): void {
-    const antes = this.plantas[i].metros;
-    const metros = valor === null || valor === '' ? null : Math.max(0, Number(valor));
-    this.plantas[i].metros = metros;
-    heredar(this.plantas, i, p => p.metros, p => (p.metros = metros), antes);
+  /** Un edificio nuevo nace con cubierta y caseton (se pueden quitar); la baja, solo con sotanos. */
+  private conLasDeSiempre(): void {
+    if (this.plantas.length) return;
+    for (const tipo of ['CUBIERTA', 'CASETON']) this.plantas.push(this.nueva(tipo, null));
+  }
+
+  /** Mas sotanos: por debajo (-3 debajo del -2); menos: se quitan los mas hondos que no esten en la
+   *  ferralla. Con el primer sotano llega la planta baja y sin sotanos se va (se puede quitar a mano). */
+  cambiarSotanos(valor: number | string): void {
+    const antes = this.cuantos('SOTANO');
+    this.cambiarCuantos('SOTANO', valor, 20);
+    const ahora = this.cuantos('SOTANO');
+    const baja = this.plantas.findIndex(p => p.tipo === 'BAJA');
+    if (!antes && ahora && baja < 0) {
+      this.anadir('BAJA');
+    } else if (antes && !ahora && baja >= 0 && !this.tieneReal(baja)) {
+      this.quitar(baja);
+    }
+  }
+
+  /** Mas plantas: encima de la ultima; menos: se quitan las de arriba que no esten en la ferralla. */
+  cambiarPlantas(valor: number | string): void {
+    this.cambiarCuantos('PLANTA', valor, 150);
+  }
+
+  private cambiarCuantos(tipo: string, valor: number | string, maximo: number): void {
+    const cuantas = Math.max(0, Math.min(maximo, Math.floor(Number(valor) || 0)));
+    if (cuantas > 0) this.conLasDeSiempre();
+    const plantas = [...this.plantas];
+    let mismas = plantas.filter(p => p.tipo === tipo);
+    while (mismas.length < cuantas) {
+      const numero = Math.max(0, ...mismas.map(p => p.numero ?? 0)) + 1;
+      this.plantas = plantas;
+      plantas.push(this.nueva(tipo, numero));
+      mismas = plantas.filter(p => p.tipo === tipo);
+    }
+    while (mismas.length > cuantas) {
+      const ultima = mismas.reduce((a, b) => ((b.numero ?? 0) > (a.numero ?? 0) ? b : a));
+      if (ultima.pastillas.some(x => x.real)) break;
+      plantas.splice(plantas.indexOf(ultima), 1);
+      mismas = plantas.filter(p => p.tipo === tipo);
+    }
+    this.ordenar(plantas);
+  }
+
+  anadir(tipo: string): void {
+    this.ordenar([...this.plantas, this.nueva(tipo, null)]);
+  }
+
+  tieneReal(i: number): boolean {
+    return this.plantas[i].pastillas.some(x => x.real);
+  }
+
+  /** Quitar una planta (un edificio que empieza en la planta 2, sin caseton...). */
+  quitar(i: number): void {
+    if (this.tieneReal(i)) return;
+    const plantas = this.plantas.filter((_p, k) => k !== i);
+    this.ordenar(plantas);
+  }
+
+  cambiarCodigo(i: number, valor: string): void {
+    const codigo = (valor ?? '').trim();
+    this.plantas[i].codigo = codigo;
+    this.plantas[i].codigoEditado = codigo !== codigoPorDefecto(this.plantas[i].tipo, this.plantas[i].numero);
+  }
+
+  /** Lo que se da de cada pastilla: sus m² o sus modulos (los de lo que esta en la ferralla, los suyos). */
+  cantidad(i: number, j: number): number | null {
+    const pastilla = this.plantas[i].pastillas[j];
+    return this.medida === 'metros' ? pastilla.metros : pastilla.modulos;
+  }
+
+  /** Los modulos de lo que ya esta en la ferralla no se cambian desde aqui. */
+  bloqueada(i: number, j: number): boolean {
+    return this.medida === 'modulos' && this.plantas[i].pastillas[j].real;
+  }
+
+  /** Los m² o modulos de una pastilla los heredan las plantas de encima del mismo tipo, con las
+   *  mismas pastillas, que tenian lo mismo (una planta entera no es una pastilla de otra). */
+  cambiarCantidad(i: number, j: number, valor: number | string | null): void {
+    const cantidad = valor === null || valor === '' ? null : Math.max(0, Number(valor));
+    const campo = this.medida === 'metros' ? 'metros' : 'modulos';
+    const { tipo, pastillas } = this.plantas[i];
+    const antes = pastillas[j][campo];
+    pastillas[j][campo] = cantidad;
+    heredar(this.plantas, i,
+      p => (p.tipo === tipo && p.pastillas.length === pastillas.length && !p.pastillas[j]?.real ? p.pastillas[j]?.[campo] : undefined),
+      p => (p.pastillas[j][campo] = cantidad), antes);
   }
 
   /** Cambiar cuantas pastillas: las de encima que tenian las mismas pasan a
-   *  tener estas, con los mismos nombres y dias. */
+   *  tener estas, con los mismos nombres y dias; lo de cada planta se reparte a partes iguales. */
   cambiarPastillas(i: number, valor: number | string): void {
     const cuantas = Math.max(1, Math.min(20, Math.floor(Number(valor) || 1)));
     const planta = this.plantas[i];
@@ -320,8 +509,12 @@ export class EditorEdificioComponent implements OnInit {
     heredar(this.plantas, i, p => p.pastillas.length, p => (p.pastillas = this.conPastillas(p.pastillas, cuantas, planta.pastillas)), antes);
   }
 
-  /** ``actuales`` con ``cuantas`` pastillas, nombradas y espaciadas como ``modelo``. */
+  /** ``actuales`` con ``cuantas`` pastillas, nombradas y espaciadas como ``modelo``, y sus m² y modulos repartidos. */
   private conPastillas(actuales: FilaPastilla[], cuantas: number, modelo: FilaPastilla[]): FilaPastilla[] {
+    const total = (campo: 'metros' | 'modulos'): number | null =>
+      actuales.some(x => x[campo] !== null) ? actuales.reduce((suma, x) => suma + (x[campo] ?? 0), 0) : null;
+    const metros = total('metros');
+    const modulos = total('modulos');
     const lista: FilaPastilla[] = [];
     for (let j = 0; j < cuantas; j++) {
       const propia = actuales[j];
@@ -331,9 +524,10 @@ export class EditorEdificioComponent implements OnInit {
         real: propia?.real ?? false,
         proyecto: propia?.proyecto ?? null,
         fechaFerralla: propia?.fechaFerralla ?? null,
-        modulos: propia?.modulos ?? null,
         nombre: como?.nombre ?? propia?.nombre ?? String(j + 1),
         dias: j === 0 ? 0 : como?.dias ?? propia?.dias ?? DIAS_ENTRE_PASTILLAS,
+        metros: metros === null ? null : Math.round((metros / cuantas) * 100) / 100,
+        modulos: modulos === null ? null : Math.floor(modulos / cuantas) + (j < modulos % cuantas ? 1 : 0),
       });
     }
     // Sin repetir nombres: los nuevos siguen la cuenta.
@@ -374,12 +568,12 @@ export class EditorEdificioComponent implements OnInit {
     return this.fechaInicio ? sumarLaborables(this.fechaInicio, this.desfase(i, j), this.festivos) : null;
   }
 
-  /** Los de lo que esta en estudio, por su superficie; los de lo que ya esta en la ferralla, los suyos. */
+  /** Por superficie, los modulos que salen (lo que esta en la ferralla, los suyos). */
   modulos(i: number, j: number): number | null {
-    const planta = this.plantas[i];
-    const pastilla = planta.pastillas[j];
+    const pastilla = this.plantas[i].pastillas[j];
     if (pastilla.real) return pastilla.modulos;
-    return modulosDe(planta.metros === null ? null : planta.metros / planta.pastillas.length) ?? pastilla.modulos;
+    // Sin superficie ni modulos previstos, nada (no un 0).
+    return modulosDe(pastilla.metros) ?? (pastilla.modulos || null);
   }
 
   modulosPlanta(i: number): number | null {
@@ -387,21 +581,31 @@ export class EditorEdificioComponent implements OnInit {
     return cuentas.some(c => c !== null) ? cuentas.reduce<number>((a, b) => a + (b ?? 0), 0) : null;
   }
 
+  /** Los m² o modulos de toda la planta (con varias pastillas). */
+  sumaPlanta(i: number): number | null {
+    const cantidades = this.plantas[i].pastillas.map((_x, j) => this.cantidad(i, j));
+    if (cantidades.every(c => c === null)) return null;
+    return Math.round(cantidades.reduce<number>((a, b) => a + (b ?? 0), 0) * 100) / 100;
+  }
+
   /** Como se llamara el forjado: lo que ya esta en la ferralla conserva su nombre. */
   proyecto(i: number, j: number): string {
     const planta = this.plantas[i];
     const pastilla = planta.pastillas[j];
     if (pastilla.real && pastilla.proyecto) return pastilla.proyecto;
-    const base = `${this.nombre.trim() || 'EDIFICIO'}_${planta.etiqueta}`;
+    const base = `${this.nombre.trim() || 'EDIFICIO'}_${planta.codigo || codigoPorDefecto(planta.tipo, planta.numero)}`;
     return planta.pastillas.length > 1 ? `${base}_${pastilla.nombre}` : base;
   }
 
   get valido(): boolean {
     const parcela = this.parcela as unknown;
     const parcelaBien = parcela === null || parcela === '' || (Number.isInteger(Number(parcela)) && Number(parcela) >= 0);
-    return /^[A-Za-z0-9_-]+$/.test(this.nombre.trim()) && this.usuario !== null && parcelaBien
+    const codigos = this.plantas.map(p => p.codigo.toUpperCase());
+    return NOMBRE_VALIDO.test(this.nombre.trim()) && this.usuario !== null && parcelaBien
       && (!this.plantas.length || !!this.fechaInicio)
-      && this.plantas.every(p => p.pastillas.every(x => /^[A-Za-z0-9-]{1,20}$/.test(x.nombre)));
+      && new Set(codigos).size === codigos.length
+      && this.plantas.every(p => NOMBRE_VALIDO.test(p.codigo) && p.codigo.length <= 30
+        && p.pastillas.every(x => NOMBRE_VALIDO.test(x.nombre) && x.nombre.length <= 20));
   }
 
   private datos(): EdificioPlantas {
@@ -413,9 +617,12 @@ export class EditorEdificioComponent implements OnInit {
       parcela_bastidores: parcela === null || parcela === '' ? null : Number(parcela),
       fecha_inicio: this.fechaInicio || null,
       en_estudio: this.enEstudio,
+      medida: this.medida,
       plantas: this.plantas.map((p, i): PlantaEdificio => ({
-        tipo: p.tipo, numero: p.numero, metros: p.metros, dias: i ? Number(p.dias) || 0 : 0,
-        pastillas: p.pastillas.map((x, j) => ({ id: x.id, nombre: x.nombre, dias: j ? Number(x.dias) || 0 : 0 })),
+        tipo: p.tipo, numero: p.numero, codigo: p.codigo, metros: null, dias: i ? Number(p.dias) || 0 : 0,
+        pastillas: p.pastillas.map((x, j) => ({
+          id: x.id, nombre: x.nombre, dias: j ? Number(x.dias) || 0 : 0, metros: x.metros, modulos: x.modulos,
+        })),
       })),
     };
   }

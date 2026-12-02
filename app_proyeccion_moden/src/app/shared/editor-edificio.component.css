@@ -1,7 +1,7 @@
 /* Editor de edificios: datos arriba y una fila por planta (y por pastilla debajo). */
 .modal-backdrop { position: fixed; inset: 0; z-index: 1040; background: rgba(31, 41, 51, 0.45); }
 .custom-modal { position: fixed; inset: 0; z-index: 1050; display: grid; place-items: center; padding: 16px; pointer-events: none; }
-.custom-modal .modal-content { width: min(940px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; pointer-events: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2); }
+.custom-modal .modal-content { width: min(1060px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; pointer-events: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2); }
 .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--line); }
 .modal-header h5 { margin: 0; color: var(--ink); font-size: 16px; font-weight: 600; }
 .modal-header .close { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; }
@@ -16,9 +16,14 @@
 .ee-check { display: flex !important; align-items: center; gap: 6px; height: 36px; color: var(--text) !important; font-size: 13px !important; }
 .ee-cuerpo .alert-inline { margin: 0; }
 
-/* La tabla: planta, m2, pastillas, dias, montaje, modulos y el proyecto que sale. */
+/* La tabla: planta, su nombre en el proyecto, pastillas, m2 o modulos, dias,
+   montaje, modulos que salen, el proyecto y quitar. */
 .ee-tabla { display: grid; font-size: 13px; }
-.ee-fila { display: grid; grid-template-columns: 110px 90px 74px 74px 150px 64px minmax(0, 1fr); align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.ee-fila { display: grid; grid-template-columns: 96px 86px 66px 84px 62px 150px 58px minmax(0, 1fr) 30px; align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.ee-suma { color: var(--muted); }
+.ee-quitar { width: 28px; height: 28px; }
+.ee-medida { display: flex; gap: 10px; }
+.ee-anadir { display: flex; flex-wrap: wrap; gap: 8px; }
 .ee-cabecera { color: var(--muted); font-size: 12px; border-bottom-color: var(--line-strong); }
 .ee-fila .field { width: 100%; min-width: 0; height: 30px; box-sizing: border-box; padding: 0 6px; }
 .ee-nombre { color: var(--ink); font-weight: 600; }
@@ -30,6 +35,6 @@
 .ee-proyecto.ee-estudio { color: var(--estudio); }
 
 @media (max-width: 760px) {
-    .ee-fila { grid-template-columns: 90px 70px 60px 60px 1fr; }
-    .ee-fila > :nth-child(6), .ee-fila > :nth-child(7) { display: none; }
+    .ee-fila { grid-template-columns: 84px 70px 56px 70px 56px 1fr 30px; }
+    .ee-fila > :nth-child(7), .ee-fila > :nth-child(8) { display: none; }
 }

@@ -127,10 +127,43 @@ def modulos_estimados(metros):
     return max(1, round(float(metros) / METROS_POR_MODULO))
 
 
-def nombre_forjado(edificio, tipo, numero, pastilla, varias):
+# Nombres de edificio, codigos de planta y pastillas: letras, numeros, _, - y .
+# (sin espacios), porque de ellos salen los nombres de los proyectos.
+NOMBRE_VALIDO = re.compile(r'[\w.-]+')
+# Plantas que llevan numero (como en la ficha del proyecto); sotanos y plantas, siempre.
+CON_NUMERO = {PlantaTipo.SOTANO, PlantaTipo.ENTREPLANTA, PlantaTipo.PLANTA, PlantaTipo.CUBIERTA, PlantaTipo.CASETON}
+NUMERO_OBLIGADO = {PlantaTipo.SOTANO, PlantaTipo.PLANTA}
+MEDIDAS = ('metros', 'modulos')
+
+
+def codigo_por_defecto(tipo, numero):
+    """Lo que pone la planta en el nombre de sus proyectos, con la convencion de
+    la oficina (_P3, _PB, _PS1, _PSS, _PM1, _PC); el caseton no tiene, _PCT."""
+    n = '' if numero is None else str(numero)
+    return {
+        PlantaTipo.SOTANO: f'PS{n}', PlantaTipo.SEMISOTANO: 'PSS', PlantaTipo.BAJA: 'PB',
+        PlantaTipo.ENTREPLANTA: f'PM{n}', PlantaTipo.PLANTA: f'P{n}', PlantaTipo.CUBIERTA: f'PC{n}',
+        PlantaTipo.CASETON: f'PCT{n}',
+    }.get(tipo, 'P')
+
+
+def nombre_forjado(edificio, codigo, pastilla, varias):
     """EDIFICIO_P3, o EDIFICIO_P3_1 si la planta tiene varias pastillas."""
-    nombre = f'{edificio}_{etiqueta_planta(tipo, numero)}'
+    nombre = f'{edificio}_{codigo}'
     return f'{nombre}_{pastilla}' if varias else nombre
+
+
+def _codigo_de(proyecto, edificio, varias):
+    """El codigo de la planta sacado del nombre de su proyecto (lo que va
+    entre EDIFICIO_ y _pastilla); si no se puede, el de por defecto."""
+    prefijo = f'{edificio}_'
+    if proyecto.nombre.startswith(prefijo):
+        resto = proyecto.nombre[len(prefijo):]
+        if varias and proyecto.pastilla and resto.endswith(f'_{proyecto.pastilla}'):
+            resto = resto[:-len(proyecto.pastilla) - 1]
+        if resto and NOMBRE_VALIDO.fullmatch(resto):
+            return resto
+    return codigo_por_defecto(proyecto.planta_tipo, proyecto.planta_numero)
 
 
 def nombre_planta(tipo, numero):
@@ -170,7 +203,9 @@ def plantas_del_edificio(edificio):
             'id': proyecto.pk,
             'nombre': proyecto.pastilla or str(len(planta['pastillas']) + 1),
             'proyecto': proyecto.nombre,
+            '_proyecto': proyecto,
             'dias': 0,
+            'metros': float(proyecto.metros_cuadrados) if proyecto.metros_cuadrados is not None else None,
             'fecha': proyecto.fecha_montaje.isoformat() if proyecto.fecha_montaje else None,
             # La que ha puesto la ferralla, si la hay: manda sobre la nuestra.
             'fecha_ferralla': proyecto.fecha_montaje_obra.isoformat() if proyecto.fecha_montaje_obra else None,
@@ -192,7 +227,15 @@ def plantas_del_edificio(edificio):
         anterior = fechas[0] or anterior
         if planta['metros'] is not None:
             planta['metros'] = round(planta['metros'], 2)
+        # El codigo, del nombre del proyecto de su primera pastilla.
+        primera = planta['pastillas'][0]['_proyecto']
+        planta['codigo'] = (
+            _codigo_de(primera, edificio.nombre, len(planta['pastillas']) > 1) if planta['tipo'] else primera.nombre
+        )
+        for pastilla in planta['pastillas']:
+            del pastilla['_proyecto']
     inicio = next((p['pastillas'][0]['fecha'] for p in plantas if p['pastillas'][0]['fecha']), None)
+    con_metros = any(p['metros'] is not None for planta in plantas for p in planta['pastillas'])
     return {
         'id': edificio.pk,
         'nombre': edificio.nombre,
@@ -201,6 +244,8 @@ def plantas_del_edificio(edificio):
         'fecha_inicio': plantas[0]['pastillas'][0]['fecha'] if plantas and plantas[0]['pastillas'][0]['fecha'] else inicio,
         # Sin forjados enviados a la ferralla: se puede borrar entero.
         'en_estudio': all(p['en_estudio'] for planta in plantas for p in planta['pastillas']),
+        # Se dio por superficie o por modulos (sin superficie guardada, por modulos).
+        'medida': 'metros' if con_metros or not plantas else 'modulos',
         'plantas': plantas,
         'metros_por_modulo': METROS_POR_MODULO,
     }
@@ -220,12 +265,27 @@ def _entero(valor, nombre, minimo, maximo):
     return numero
 
 
+def _metros(valor, donde):
+    if valor in (None, ''):
+        return None
+    try:
+        metros = Decimal(str(valor))
+    except InvalidOperation:
+        raise PlanoEdificioError(f'{donde}: los metros cuadrados son un número.')
+    if metros < 0 or metros > Decimal('9999999'):
+        raise PlanoEdificioError(f'{donde}: los metros cuadrados no pueden ser negativos.')
+    return metros
+
+
 def _leer_plantas(datos):
-    """Las plantas del editor, comprobadas: [{tipo, numero, metros, dias, pastillas: [{id, nombre, dias}]}]."""
+    """Las plantas del editor, comprobadas: [{tipo, numero, codigo, dias,
+    pastillas: [{id, nombre, dias, metros, modulos}]}]. Los metros o modulos van
+    por pastilla (una planta sin pastillas tiene una); si solo vienen los de la
+    planta, se reparten a partes iguales."""
     plantas = datos.get('plantas')
     if not isinstance(plantas, list) or len(plantas) > MAX_PLANTAS:
         raise PlanoEdificioError(f'Envía las plantas (como mucho {MAX_PLANTAS}).')
-    limpias, claves = [], set()
+    limpias, claves, codigos = [], set(), set()
     for indice, planta in enumerate(plantas):
         if not isinstance(planta, dict):
             raise PlanoEdificioError('Cada planta va con sus datos.')
@@ -233,40 +293,46 @@ def _leer_plantas(datos):
         if tipo not in PlantaTipo.values:
             raise PlanoEdificioError(f'Tipo de planta desconocido: {tipo}.')
         numero = planta.get('numero')
-        numero = None if numero in (None, '') else _entero(numero, 'El número de planta', -99, 999)
+        numero = None if numero in (None, '') or tipo not in CON_NUMERO else _entero(numero, 'El número de planta', 0, 999)
         etiqueta = nombre_planta(tipo, numero)
+        if numero is None and tipo in NUMERO_OBLIGADO:
+            raise PlanoEdificioError(f'{etiqueta}: falta su número.')
         if (tipo, numero) in claves:
             raise PlanoEdificioError(f'{etiqueta} está dos veces.')
         claves.add((tipo, numero))
-        metros = planta.get('metros')
-        if metros in (None, ''):
-            metros = None
-        else:
-            try:
-                metros = Decimal(str(metros))
-            except InvalidOperation:
-                raise PlanoEdificioError(f'{etiqueta}: los metros cuadrados son un número.')
-            if metros < 0 or metros > Decimal('9999999'):
-                raise PlanoEdificioError(f'{etiqueta}: los metros cuadrados no pueden ser negativos.')
+        codigo = str(planta.get('codigo') or '').strip() or codigo_por_defecto(tipo, numero)
+        if len(codigo) > 30 or not NOMBRE_VALIDO.fullmatch(codigo):
+            raise PlanoEdificioError(f'{etiqueta}: el código va sin espacios (letras, números, _, - o ., hasta 30).')
+        if codigo.upper() in codigos:
+            raise PlanoEdificioError(f'Dos plantas usan el código {codigo}.')
+        codigos.add(codigo.upper())
         dias = _entero(planta.get('dias', 0) or 0, f'{etiqueta}, días desde la anterior', 0, MAX_DIAS) if indice else 0
         pastillas = planta.get('pastillas')
         if not isinstance(pastillas, list) or not 1 <= len(pastillas) <= MAX_PASTILLAS:
             raise PlanoEdificioError(f'{etiqueta}: de 1 a {MAX_PASTILLAS} pastillas.')
+        de_la_planta = _metros(planta.get('metros'), etiqueta)
         nombres, lista = set(), []
         for j, pastilla in enumerate(pastillas):
-            nombre = str((pastilla or {}).get('nombre') or '').strip()
-            if not nombre or len(nombre) > 20 or not re.fullmatch(r'[A-Za-z0-9-]+', nombre):
-                raise PlanoEdificioError(f'{etiqueta}: el nombre de la pastilla {j + 1} va sin espacios (letras, números o guiones, hasta 20).')
+            pastilla = pastilla or {}
+            nombre = str(pastilla.get('nombre') or '').strip()
+            if not nombre or len(nombre) > 20 or not NOMBRE_VALIDO.fullmatch(nombre):
+                raise PlanoEdificioError(f'{etiqueta}: el nombre de la pastilla {j + 1} va sin espacios (letras, números, _, - o ., hasta 20).')
             if nombre.upper() in nombres:
                 raise PlanoEdificioError(f'{etiqueta}: dos pastillas se llaman {nombre}.')
             nombres.add(nombre.upper())
             pk = pastilla.get('id')
+            modulos = pastilla.get('modulos')
             lista.append({
                 'id': int(pk) if pk not in (None, '') else None,
                 'nombre': nombre,
                 'dias': _entero(pastilla.get('dias', 0) or 0, f'{etiqueta}, pastilla {nombre}', 0, MAX_DIAS) if j else 0,
+                'metros': _metros(pastilla.get('metros'), f'{etiqueta}, pastilla {nombre}'),
+                'modulos': None if modulos in (None, '') else _entero(modulos, f'{etiqueta}, módulos de la pastilla {nombre}', 0, 100000),
             })
-        limpias.append({'tipo': tipo, 'numero': numero, 'metros': metros, 'dias': dias, 'pastillas': lista})
+        if de_la_planta is not None and all(p['metros'] is None for p in lista):
+            for pastilla in lista:
+                pastilla['metros'] = de_la_planta / len(lista)
+        limpias.append({'tipo': tipo, 'numero': numero, 'codigo': codigo, 'dias': dias, 'pastillas': lista})
     return limpias
 
 
@@ -283,6 +349,8 @@ def guardar_plantas(edificio, datos, en_estudio):
     from .planning import festivos_de
 
     plantas = _leer_plantas(datos)
+    # Lo que estima los modulos de lo que esta en estudio: la superficie o los modulos que ya se saben.
+    medida = datos.get('medida') if datos.get('medida') in MEDIDAS else 'metros'
     inicio = datos.get('fecha_inicio')
     if plantas:
         try:
@@ -306,11 +374,11 @@ def guardar_plantas(edificio, datos, en_estudio):
         desfase += planta['dias']
         propio = desfase
         varias = len(planta['pastillas']) > 1
-        metros = planta['metros'] / len(planta['pastillas']) if planta['metros'] is not None else None
         for orden, pastilla in enumerate(planta['pastillas'], start=1):
             propio += pastilla['dias']
             fecha = sumar_laborables(inicio, propio, festivos)
-            nombre = nombre_forjado(edificio.nombre, planta['tipo'], planta['numero'], pastilla['nombre'], varias)
+            nombre = nombre_forjado(edificio.nombre, planta['codigo'], pastilla['nombre'], varias)
+            metros = pastilla['metros']
             proyecto = actuales.get(pastilla['id']) if pastilla['id'] is not None else None
             if proyecto is None:
                 proyecto = Proyecto(
@@ -321,7 +389,9 @@ def guardar_plantas(edificio, datos, en_estudio):
                 proyecto.nombre = nombre
                 proyecto.planta_tipo = planta['tipo']
                 proyecto.planta_numero = planta['numero']
-                if metros is not None:
+                if medida == 'modulos' and pastilla['modulos'] is not None:
+                    proyecto.modulos_previstos = pastilla['modulos'] or None
+                elif medida == 'metros' and metros is not None:
                     proyecto.modulos_previstos = modulos_estimados(metros)
             if proyecto.pk is not None and proyecto.fecha_montaje != fecha:
                 fechas_cambiadas.append(proyecto)
@@ -485,8 +555,8 @@ class EdificioViewSet(viewsets.ModelViewSet):
         return self._guardar(edificio, datos, nombre, bool(datos.get('en_estudio', True)), status.HTTP_201_CREATED)
 
     def _guardar(self, edificio, datos, nombre, en_estudio, codigo):
-        if not nombre or len(nombre) > 200 or not re.fullmatch(r'[A-Za-z0-9_-]+', nombre):
-            return Response({'detail': 'El nombre del edificio va sin espacios (letras, números, _ o -).'}, status=400)
+        if not nombre or len(nombre) > 200 or not NOMBRE_VALIDO.fullmatch(nombre):
+            return Response({'detail': 'El nombre del edificio va sin espacios (letras, números, _, - o .).'}, status=400)
         try:
             with transaction.atomic():
                 edificio.nombre = nombre
