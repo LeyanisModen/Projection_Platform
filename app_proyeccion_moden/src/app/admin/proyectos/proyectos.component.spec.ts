@@ -94,6 +94,36 @@ describe('ProyectosComponent — alta de proyecto', () => {
     expect(component.groupedProjects.map(g => [g.username, g.projects.length])).toEqual([['Sin ferralla', 1], ['Europa', 1]]);
   });
 
+  it('abre el editor de edificios para uno nuevo y desde la cabecera de cada edificio, y recarga al guardar', () => {
+    component.users = [{ id: 9, url: '/api/users/9/', username: 'europapl5', first_name: 'Europa' } as any];
+    component.projects = [
+      { id: 1, nombre: 'ARKAIATE_P1', usuario: '/api/users/9/', edificio: 40, edificio_nombre: 'ARKAIATE' } as any,
+    ];
+    component.groupProjects();
+    fixture.componentRef.changeDetectorRef.markForCheck();
+    fixture.detectChanges();
+    const el = fixture.nativeElement as HTMLElement;
+
+    (el.querySelector('.nuevo-edificio') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el.querySelector('app-editor-edificio')).not.toBeNull();
+    // Uno nuevo: la primera ferralla y sus festivos.
+    http.expectOne('/api/edificios/festivos/?usuario=9').flush([]);
+    component.cerrarEditor(false);
+    expect(el.querySelector('app-editor-edificio')).toBeNull();
+
+    (el.querySelector('.edificio-title .editar-edificio') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    http.expectOne('/api/edificios/40/plantas/').flush({
+      id: 40, nombre: 'ARKAIATE', usuario: 9, parcela_bastidores: null, fecha_inicio: null, en_estudio: false, plantas: [],
+    });
+    http.expectOne('/api/edificios/festivos/?usuario=9').flush([]);
+    component.cerrarEditor(true);
+    expect(el.querySelector('app-editor-edificio')).toBeNull();
+    http.expectOne('/api/users/').flush({ results: [], next: null, count: 0 });
+    http.expectOne('/api/proyectos/').flush({ results: [], next: null, count: 0 });
+  });
+
   it('enseña la lista de control de cada proyecto en su fila, alineada con la lista maestra', () => {
     const paso = (id: number, definicion: number | null, titulo: string, orden: number, extra: Record<string, unknown> = {}) =>
       ({ id, definicion, titulo, orden, completado: false, fecha_limite: null, completado_at: null, ...extra });

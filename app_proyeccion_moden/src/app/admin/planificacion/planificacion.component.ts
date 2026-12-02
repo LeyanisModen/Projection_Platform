@@ -4,13 +4,18 @@ import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Observable, forkJoin, of, switchMap } from 'rxjs';
 
 import {
-  AcopioCapacidad, AcopioExceso, ApiService, CamionesForjado, NoLlega, PlanificacionModenFerralla, PlanificacionModenProyecto,
-  PlanificacionModenResponse, SobrecargaCamiones, User,
+  AcopioCapacidad, AcopioExceso, ApiService, CamionesForjado, NoLlega, ParcelaEdificio, PlanificacionModenFerralla,
+  PlanificacionModenProyecto, PlanificacionModenResponse, SobrecargaCamiones, User,
 } from '../../services/api.service';
 import { ChartBand, LineChartSeries, StatsLineChart } from '../../dashboard/stats-line-chart';
 import { fechaCorta, fechaLarga } from '../../dashboard/planificacion-ferralla';
 import { CamionesProyectoComponent, diaCorto } from '../../shared/camiones-proyecto.component';
+import { EditorEdificioComponent } from '../../shared/editor-edificio.component';
 import { FabricacionObras, ObraGantt, SalidaGantt } from './fabricacion-obras.component';
+
+// Desde el 02/12 los camiones no cuentan en la planificacion (la ventana se
+// guarda para cuando se ensenen al cliente; siguen en la ficha de cada forjado).
+const CAMIONES_EN_PLANIFICACION = false;
 
 // Lo real en el naranja de los modulos (como la planificacion de la ferralla);
 // con los fantasmas, en el azul de lo estimado.
@@ -88,6 +93,45 @@ export interface VistaFerralla {
   /** Lo que no llega a su montaje por el patio y lo que fabrican al dia. */
   noLleganReal: string | null;
   noLleganEstudio: string | null;
+  /** Pestana 2: la parcela de cada edificio, lo que cabe y cuando se llena. */
+  parcelas: VistaParcela[];
+}
+
+/** Una parcela debajo de la grafica del patio: "caben 40 · llena del 12/01 al 20/01". */
+export interface VistaParcela {
+  edificio: number;
+  nombre: string;
+  texto: string;
+  /** Solo con lo que esta en estudio (un edificio en estudio o que se llena por ello). */
+  estudio: boolean;
+}
+
+/** "caben 40 bastidores · llena del 12/01 al 20/01" o "caben 40 bastidores · hasta 25". */
+export function textoParcela(parcela: ParcelaEdificio): string {
+  const caben = `caben ${cifra(parcela.parcela)} ${parcela.parcela === 1 ? 'bastidor' : 'bastidores'}`;
+  if (parcela.llena.length) {
+    const desde = parcela.llena[0];
+    const hasta = parcela.llena[parcela.llena.length - 1];
+    return `${caben} · llena ${rango(desde, hasta)}`;
+  }
+  return `${caben} · hasta ${cifra(parcela.maximo, 1)}`;
+}
+
+/** Las parcelas con lo real y, si cambia o solo esta en estudio, con lo que esta en estudio. */
+export function parcelasDe(ferralla: PlanificacionModenFerralla): VistaParcela[] {
+  const reales = new Map((ferralla.parcelas_real ?? []).map(p => [p.edificio, p]));
+  const filas: VistaParcela[] = [];
+  for (const con of ferralla.parcelas_con_fantasmas ?? []) {
+    const real = reales.get(con.edificio);
+    const igual = real && JSON.stringify(real) === JSON.stringify(con);
+    if (real) filas.push({ edificio: real.edificio, nombre: real.nombre, texto: textoParcela(real), estudio: false });
+    if (!igual) filas.push({ edificio: con.edificio, nombre: con.nombre, texto: `con lo que está en estudio: ${textoParcela(con)}`, estudio: true });
+    reales.delete(con.edificio);
+  }
+  for (const real of reales.values()) {
+    filas.push({ edificio: real.edificio, nombre: real.nombre, texto: textoParcela(real), estudio: false });
+  }
+  return filas;
 }
 
 /** Los dias que empiezan con el patio lleno (solo se fabrica lo que sale): con lo real y,
@@ -287,6 +331,8 @@ export function porMes(proyectos: PlanificacionModenProyecto[], desde: string): 
       meses.set(clave, mes);
     }
     mes.proyectos.push(proyecto);
+    // Lo apartado con el ojo sale en la lista pero no suma.
+    if (proyecto.oculto) continue;
     if (proyecto.fantasma) mes.modulosFantasma += proyecto.modulos_pendientes;
     else mes.modulos += proyecto.modulos_pendientes;
     mes.kilos += proyecto.kilos.total ?? 0;
@@ -351,6 +397,7 @@ export function vistaDe(ferralla: PlanificacionModenFerralla, desde: string): Vi
     ...avisosCamiones(ferralla),
     bandas: bandasPatio(ferralla),
     ...avisosNoLlegan(ferralla),
+    parcelas: parcelasDe(ferralla),
   };
 }
 
@@ -372,7 +419,7 @@ export class FerrallaPlanificacion {
 @Component({
   selector: 'app-planificacion-moden',
   changeDetection: ChangeDetectionStrategy.OnPush,
-  imports: [CamionesProyectoComponent, FabricacionObras, FormsModule, RouterLink, StatsLineChart],
+  imports: [CamionesProyectoComponent, EditorEdificioComponent, FabricacionObras, FormsModule, RouterLink, StatsLineChart],
   templateUrl: './planificacion.component.html',
   styleUrls: ['../admin-theme.css', './planificacion.component.css'],
 })
@@ -414,6 +461,15 @@ export class PlanificacionComponent implements OnInit {
   filasAcopio: AcopioCapacidad[] = [];
   /** Lo que fabrican al dia como mucho; vacio: no se dice que no llega. */
   modulosDiaMax: number | null = null;
+  /** La parcela de cada edificio por montar (vacio: sin parcela). */
+  parcelasAcopio: Array<{ id: number; nombre: string; parcela_bastidores: number | null; en_estudio: boolean }> = [];
+  private parcelasAntes = new Map<number, number | null>();
+
+  readonly camionesEnPlanificacion = CAMIONES_EN_PLANIFICACION;
+  /** El proyecto en estudio al que se le esta cambiando el ojo. */
+  readonly ojoGuardando = signal<number | null>(null);
+  /** Alta de un edificio en estudio en esa ferralla. */
+  readonly edificioEn = signal<VistaFerralla | null>(null);
 
   // Camiones de una ferralla: los que saca al dia y, de cada obra por montar,
   // sus dias (fecha y cuantos), que entre todos llevan la obra entera.
@@ -502,6 +558,8 @@ export class PlanificacionComponent implements OnInit {
     const hoy = this.datos()?.desde ?? '';
     this.filasAcopio = actuales.length ? actuales.map(c => ({ ...c })) : [{ desde: hoy, bastidores: 0 }];
     this.modulosDiaMax = vista.datos.modulos_dia_max ?? null;
+    this.parcelasAcopio = (vista.datos.edificios ?? []).map(e => ({ ...e }));
+    this.parcelasAntes = new Map(this.parcelasAcopio.map(e => [e.id, e.parcela_bastidores]));
     this.errorAcopio.set('');
     this.acopioEn.set(vista);
   }
@@ -523,8 +581,22 @@ export class PlanificacionComponent implements OnInit {
     const fechas = this.filasAcopio.map(f => f.desde);
     const maximo = this.modulosDiaMax as unknown;
     const maximoBien = maximo === null || maximo === '' || (Number.isInteger(Number(maximo)) && Number(maximo) >= 1 && Number(maximo) <= 1000);
+    const parcelasBien = this.parcelasAcopio.every(p => {
+      const valor = p.parcela_bastidores as unknown;
+      return valor === null || valor === '' || (Number.isInteger(Number(valor)) && Number(valor) >= 0);
+    });
     return this.filasAcopio.every(f => !!f.desde && Number.isInteger(Number(f.bastidores)) && Number(f.bastidores) >= 0)
-      && new Set(fechas).size === fechas.length && maximoBien;
+      && new Set(fechas).size === fechas.length && maximoBien && parcelasBien;
+  }
+
+  /** Solo las parcelas que han cambiado (vacio: sin parcela). */
+  private parcelasCambiadas(): Array<{ edificio: number; bastidores: number | null }> {
+    return this.parcelasAcopio
+      .map(p => {
+        const valor = p.parcela_bastidores as unknown;
+        return { edificio: p.id, bastidores: valor === null || valor === '' ? null : Number(valor) };
+      })
+      .filter(p => p.bastidores !== (this.parcelasAntes.get(p.edificio) ?? null));
   }
 
   /** Guarda las capacidades (sin filas: sin limite) y recarga el plan con ellas. */
@@ -535,7 +607,7 @@ export class PlanificacionComponent implements OnInit {
     this.errorAcopio.set('');
     const capacidades = this.filasAcopio.map(f => ({ desde: f.desde, bastidores: Number(f.bastidores) }));
     const maximo = this.modulosDiaMax === null || (this.modulosDiaMax as unknown) === '' ? null : Number(this.modulosDiaMax);
-    this.api.guardarAcopio(vista.id, capacidades, maximo).subscribe({
+    this.api.guardarAcopio(vista.id, capacidades, maximo, this.parcelasCambiadas()).subscribe({
       next: () => {
         this.guardandoAcopio.set(false);
         this.acopioEn.set(null);
@@ -578,6 +650,30 @@ export class PlanificacionComponent implements OnInit {
         this.cargando.set(false);
       },
     });
+  }
+
+  /** El ojo: un proyecto en estudio deja de contar (o vuelve) sin borrarlo. */
+  alternarOculto(proyecto: PlanificacionModenProyecto, evento: Event): void {
+    evento.preventDefault();
+    evento.stopPropagation();
+    if (this.ojoGuardando() !== null) return;
+    this.ojoGuardando.set(proyecto.id);
+    this.api.updateProyecto(proyecto.id, { oculto_planificacion: !proyecto.oculto }).subscribe({
+      next: () => {
+        this.ojoGuardando.set(null);
+        this.cargar();
+      },
+      error: () => this.ojoGuardando.set(null),
+    });
+  }
+
+  abrirEdificio(vista: VistaFerralla): void {
+    this.edificioEn.set(vista);
+  }
+
+  cerrarEdificio(cambio: boolean): void {
+    this.edificioEn.set(null);
+    if (cambio) this.cargar();
   }
 
   abrirNuevo(vista: VistaFerralla): void {

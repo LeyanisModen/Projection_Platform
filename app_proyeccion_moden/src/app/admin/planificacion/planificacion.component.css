@@ -33,6 +33,17 @@
 .pm-chevron { color: var(--line-strong); font-size: 12px; }
 .pm-fila:hover .pm-chevron { color: var(--muted); }
 .pm-es-fantasma .pm-proyecto { color: var(--estudio); }
+/* El ojo de lo que esta en estudio; lo apartado, en gris y sin contar. */
+.pm-fila { position: relative; }
+.pm-fila .pm-ojo { position: absolute; left: 0; top: 50%; width: 28px; height: 28px; transform: translateY(-50%); color: var(--muted); }
+.pm-oculto .pm-proyecto, .pm-oculto .pm-datos { color: var(--muted); }
+.pm-oculto .fantasma-chip { border-color: var(--line-strong); color: var(--muted); }
+/* Las parcelas de los edificios, debajo de la grafica del patio. */
+.pm-parcelas { display: grid; gap: 2px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; }
+.pm-parcelas li { display: flex; flex-wrap: wrap; gap: 0 8px; }
+.pm-parcela-nombre { color: var(--ink); font-weight: 600; }
+.pm-parcela-nombre.pm-azul { color: var(--estudio); }
+.pm-parcelas-cabecera { margin-top: 10px; }
 .fantasma-chip { margin-left: 6px; padding: 1px 6px; border: 1px dashed var(--estudio); border-radius: 4px; color: var(--estudio); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 1px; }
 
 /* Alta de un fantasma. */

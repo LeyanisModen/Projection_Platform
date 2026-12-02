@@ -1,6 +1,12 @@
 """Acopio: lo fabricado espera en el patio de la ferralla, en bastidores,
 hasta que sale en camion hacia la obra.
 
+Desde el 02/12 la Planificacion 2 ya no usa los camiones: lo hecho espera en
+la parcela de su edificio y, lo que no cabe, en el patio, hasta el montaje de
+su forjado (``plan_con_parcelas``, al final). Lo de los camiones que sigue
+aqui es el de la ficha de cada forjado y el plan con camiones
+(``plan_con_acopio``), guardado para cuando se ensenen al cliente.
+
 El plan de ``api.planning`` solo tenia un limite por abajo (cada forjado
 hecho antes de su montaje), asi que con holgura adelantaba fabricacion como
 si el patio no tuviera fin. Con la capacidad de acopio de la ferralla
@@ -606,9 +612,25 @@ def plan_con_acopio(serie, info, desde, festivos, capacidades, maximo=None):
         maximos[k] = min(maximos[k], maximos[k + 1])
 
     hecho = cuerda(minimos, maximos)
+    tramos = _tramos_de_la_cuerda(dias, hecho, rangos, festivos)
+    acopio = Acopio(capacidades, inicial, salidas, tramos_serie, dias, hecho, excesos)
+    acopio.llenos = _dias_llenos(acopio, dias, hecho)
+    if maximo:
+        acopio.no_llegan = _no_llegan(trozos, dias, caben, tramos_serie, maximo)
+    return tramos, acopio, rangos
+
+
+def _tramos_de_la_cuerda(dias, hecho, rangos, festivos):
+    """Los tramos de ritmo de la fabricacion ``hecho`` (acumulada cada dia
+    laborable de ``dias``), como los de ``tramos_de_ritmo`` mas ``motivo``:
+    'acopio' si el tramo acaba porque no cabe mas (luego sube el ritmo) y
+    'montaje' si acaba en un plazo. ``rangos``: {clave: [(desde, hasta)]} los
+    modulos de cada forjado en lo que se va fabricando."""
+    from .planning import es_laborable
+
     ritmos = [hecho[0]] + [hecho[k] - hecho[k - 1] for k in range(1, len(hecho))]
 
-    # Cuando acaba cada forjado: el dia en que se hace lo de su ultimo camion.
+    # Cuando acaba cada forjado: el dia en que se hace lo ultimo suyo.
     fines = {}
     for clave, partes in rangos.items():
         k = 0
@@ -643,11 +665,223 @@ def plan_con_acopio(serie, info, desde, festivos, capacidades, maximo=None):
             'motivo': motivo,
         })
         inicio = k
-    acopio = Acopio(capacidades, inicial, salidas, tramos_serie, dias, hecho, excesos)
-    acopio.llenos = _dias_llenos(acopio, dias, hecho)
+    return tramos
+
+
+# --- Planificacion 2: la parcela de cada edificio y el patio de la ferralla ---
+#
+# Desde el 02/12 los camiones no cambian el plan (siguen en la ficha de cada
+# forjado, para cuando se ensenen al cliente). Lo que se fabrica espera hasta
+# el montaje de su forjado, que ese dia se lleva todos sus modulos. Cada
+# edificio tiene su parcela en la obra (``Edificio.parcela_bastidores``), que
+# comparten todas sus plantas: lo de un edificio va a su parcela mientras
+# quepa y lo que no cabe espera en el patio de la ferralla, que es lo que
+# limita (``AcopioCapacidad``). Sin parcela, la obra no admite nada antes del
+# montaje: todo espera en el patio.
+
+
+def _fabricado_de(x, inicio, pendientes):
+    """Modulos de un forjado hechos cuando la serie lleva ``x``."""
+    return min(max(x - inicio, 0.0), pendientes)
+
+
+class Parcelas:
+    """Lo que espera cada forjado vivo hasta su montaje, por edificio.
+
+    ``forjados``: [{'clave', 'edificio', 'inicio' (su primer modulo en la
+    serie; inf si no se fabrica), 'pendientes', 'hechos', 'por_bastidor',
+    'consumo' (dia de su montaje; None: sin fecha, se queda)}];
+    ``parcelas``: {edificio: bastidores} (sin parcela, 0)."""
+
+    def __init__(self, forjados, parcelas):
+        self.forjados = forjados
+        self.parcelas = parcelas
+
+    def por_edificio(self, x, dia):
+        """{edificio: bastidores que esperan al acabar el dia} con ``x``
+        modulos de la serie hechos; el dia de su montaje un forjado ya no espera."""
+        total = {}
+        for forjado in self.forjados:
+            if forjado['consumo'] is not None and forjado['consumo'] <= dia:
+                continue
+            modulos = forjado['hechos'] + _fabricado_de(x, forjado['inicio'], forjado['pendientes'])
+            if modulos > 0:
+                clave = forjado['edificio']
+                total[clave] = total.get(clave, 0.0) + modulos / forjado['por_bastidor']
+        return total
+
+    def parcela(self, edificio):
+        return self.parcelas.get(edificio) or 0
+
+    def en_patio(self, x, dia):
+        """Bastidores en el patio de la ferralla: lo que no cabe en su parcela."""
+        return sum(max(0.0, bastidores - self.parcela(edificio)) for edificio, bastidores in self.por_edificio(x, dia).items())
+
+
+def _cabe_hasta(ocupa, dia, cabe, total):
+    """Lo mas que puede llevar fabricado la serie al acabar el dia sin pasar de
+    lo que cabe en el patio (``cabe`` None: sin limite)."""
+    if cabe is None or ocupa.en_patio(total, dia) <= cabe + _EPS:
+        return total
+    if ocupa.en_patio(0.0, dia) > cabe + _EPS:
+        return 0.0
+    # Sin margen: con el que se pasara una millonesima, el siguiente forjado
+    # ya "empezaria" ese dia.
+    bajo, alto = 0.0, total
+    for _ in range(60):
+        medio = (bajo + alto) / 2
+        if ocupa.en_patio(medio, dia) <= cabe:
+            bajo = medio
+        else:
+            alto = medio
+    return bajo
+
+
+class AcopioParcelas:
+    """El patio y las parcelas cada dia con el plan: como ``Acopio`` (para las
+    graficas) mas lo que espera en cada parcela."""
+
+    def __init__(self, capacidades, ocupa, dias, hecho, excesos, total):
+        self.capacidades = capacidades
+        self.ocupa = ocupa
+        self.dias = dias
+        self.hecho = hecho
+        self.excesos = excesos      # [(dia, bastidores de mas en el patio)]
+        self.total = total
+        self.llenos = []
+        self.no_llegan = {}
+
+    def fabricado(self, dia):
+        """Lo que lleva hecho la serie al acabar el dia."""
+        if self.dias and dia > self.dias[-1]:
+            return self.total
+        hecho = 0.0
+        for candidato, acumulado in zip(self.dias, self.hecho):
+            if candidato > dia:
+                break
+            hecho = acumulado
+        return hecho
+
+    def ocupacion(self, dia):
+        """(bastidores en el patio al acabar el dia; los que caben)."""
+        return self.ocupa.en_patio(self.fabricado(dia), dia), capacidad_el(dia, self.capacidades)
+
+    def en_parcelas(self, dia):
+        """{edificio: bastidores de ese edificio que esperan} al acabar el dia."""
+        return self.ocupa.por_edificio(self.fabricado(dia), dia)
+
+    def resumen(self):
+        return {
+            'capacidades': [{'desde': d.isoformat(), 'bastidores': b} for d, b in self.capacidades],
+            'excesos': [{'fecha': d.isoformat(), 'bastidores': round(b, 1)} for d, b in self.excesos],
+        }
+
+
+def plan_con_parcelas(serie, info, consumos, edificios, parcelas, desde, festivos, capacidades, maximo=None):
+    """Tramos del plan con lo que cabe en el patio y en la parcela de cada edificio.
+
+    ``serie``: [(montaje, pendientes, clave)] en orden de fabricacion;
+    ``info``: ``almacen()`` de los forjados vivos (lo hecho y lo que ocupa un
+    bastidor de cada uno, y ``salida``: su ultimo dia de fabricacion);
+    ``consumos``: {clave: dia en que se monta}; ``edificios``: {clave:
+    edificio}; ``parcelas``: {edificio: bastidores}; ``capacidades``: las del
+    patio (vacio: sin limite); ``maximo``: modulos al dia que puede fabricar
+    como mucho (para decir que no llega). Devuelve (tramos, AcopioParcelas,
+    rangos), como ``plan_con_acopio``.
+    """
+    from bisect import bisect_right
+
+    from .planning import dias_laborables
+
+    en_serie, inicio = {}, 0.0
+    for _montaje, pendientes, clave in serie:
+        en_serie[clave] = (inicio, float(pendientes))
+        inicio += pendientes
+    total = inicio
+    forjados = []
+    for clave, datos in info.items():
+        consumo = consumos.get(clave)
+        if consumo is not None and consumo < desde:
+            # Ya montado (o su montaje ya paso): no espera en ningun sitio.
+            continue
+        empieza, pendientes = en_serie.get(clave, (inf, 0.0))
+        forjados.append({
+            'clave': clave, 'edificio': edificios.get(clave) or ('forjado', clave),
+            'inicio': empieza, 'pendientes': pendientes, 'hechos': datos['hechos'],
+            'por_bastidor': datos['por_bastidor'], 'consumo': consumo,
+        })
+    ocupa = Parcelas(forjados, parcelas)
+    rangos = {clave: [(empieza, empieza + pendientes)] for clave, (empieza, pendientes) in en_serie.items()}
+    salidas = [info[clave]['salida'] for _m, _p, clave in serie if info[clave]['salida'] is not None]
+    dias = list(dias_laborables(desde, max(salidas) + timedelta(days=1), festivos)) if salidas else []
+    if not dias:
+        return [], AcopioParcelas(capacidades, ocupa, [], [], [], total), rangos
+
+    # Cada forjado hecho su ultimo dia (el laborable antes del montaje) y,
+    # como mucho, lo que cabe; lo fabricado no vuelve atras.
+    minimos = [sum(p for _m, p, clave in serie if info[clave]['salida'] <= dia) for dia in dias]
+    techo = [_cabe_hasta(ocupa, dia, capacidad_el(dia, capacidades), total) for dia in dias]
+    for k in range(len(techo) - 2, -1, -1):
+        techo[k] = min(techo[k], techo[k + 1])
+    # Si ni asi se llega (un forjado no cabe antes de su montaje), se pasa lo justo.
+    maximos = [max(minimos[k], techo[k]) for k in range(len(dias))]
+    hecho = cuerda(minimos, maximos)
+    tramos = _tramos_de_la_cuerda(dias, hecho, rangos, festivos)
+
+    excesos = []
+    for k, dia in enumerate(dias):
+        cabe = capacidad_el(dia, capacidades)
+        if cabe is not None:
+            sobra = ocupa.en_patio(hecho[k], dia) - cabe
+            if sobra > 0.05:
+                excesos.append((dia, sobra))
+    acopio = AcopioParcelas(capacidades, ocupa, dias, hecho, excesos, total)
+    # Los dias que empiezan con el patio lleno, mientras queda por fabricar.
+    for k, dia in enumerate(dias):
+        antes = hecho[k - 1] if k else 0.0
+        if antes >= total - _EPS:
+            break
+        cabe = capacidad_el(dia, capacidades)
+        if cabe is not None and ocupa.en_patio(antes, dia) >= cabe - 0.05:
+            acopio.llenos.append(dia)
     if maximo:
-        acopio.no_llegan = _no_llegan(trozos, dias, caben, tramos_serie, maximo)
+        # Lo antes posible con ``maximo`` al dia y lo que cabe (pasandose lo
+        # justo, como el plan): lo que no esta hecho su ultimo dia no llega.
+        pronto, x = [], 0.0
+        for k in range(len(dias)):
+            x = max(x, min(maximos[k], x + maximo))
+            pronto.append(x)
+        for _m, pendientes, clave in serie:
+            empieza = en_serie[clave][0]
+            fin = empieza + pendientes
+            k = bisect_right(dias, info[clave]['salida']) - 1
+            listo = pronto[k] if k >= 0 else 0.0
+            # Medio modulo de margen: los ritmos van con decimales.
+            if listo < fin - 0.5:
+                acopio.no_llegan[clave] = {'fecha': info[clave]['salida'], 'faltan': fin - max(empieza, listo)}
     return tramos, acopio, rangos
+
+
+def parcelas_para_grafica(acopio, dias, nombres):
+    """Por cada edificio con parcela que tiene algo esperando: lo que cabe, lo
+    mas que espera y los dias que esta llena. ``nombres``: {edificio: nombre}."""
+    if acopio is None or not isinstance(acopio, AcopioParcelas):
+        return []
+    filas = {}
+    for dia in dias:
+        for edificio, bastidores in acopio.en_parcelas(dia).items():
+            parcela = acopio.ocupa.parcela(edificio)
+            if not parcela or edificio not in nombres:
+                continue
+            fila = filas.setdefault(edificio, {
+                'edificio': edificio, 'nombre': nombres[edificio], 'parcela': parcela, 'maximo': 0.0, 'llena': [],
+            })
+            fila['maximo'] = max(fila['maximo'], bastidores)
+            if bastidores >= parcela - 0.05:
+                fila['llena'].append(dia.isoformat())
+    for fila in filas.values():
+        fila['maximo'] = round(fila['maximo'], 1)
+    return sorted(filas.values(), key=lambda f: f['nombre'])
 
 
 def patio_al_montaje(info, serie, dias, hecho, desde):

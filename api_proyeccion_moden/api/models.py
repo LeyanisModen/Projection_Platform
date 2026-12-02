@@ -118,6 +118,10 @@ class Edificio(models.Model):
     usuario = models.ForeignKey(
         User, null=True, blank=True, on_delete=models.SET_NULL, related_name='edificios',
     )
+    # Bastidores que caben en la parcela de la obra, que comparten todas sus
+    # plantas (Planificacion 2, api/acopio.py). Vacio: la obra no admite nada
+    # antes del montaje y lo hecho espera en el patio de la ferralla.
+    parcela_bastidores = models.PositiveIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -229,6 +233,16 @@ class Proyecto(models.Model):
     )
     planta_tipo = models.CharField(max_length=16, choices=PlantaTipo.choices, null=True, blank=True)
     planta_numero = models.SmallIntegerField(null=True, blank=True)
+    # Pastilla (junta de dilatacion): una planta con varias se hormigona por
+    # partes en dias distintos y cada parte es un forjado. El nombre viene de
+    # la obra (1, 2, 3 por defecto) y el orden es el de montaje en la planta.
+    pastilla = models.CharField(max_length=20, blank=True, default='')
+    pastilla_orden = models.PositiveSmallIntegerField(default=0)
+    # Superficie del forjado: con ella el editor de edificios estima los
+    # modulos de lo que esta en estudio (api/edificios.py).
+    metros_cuadrados = models.DecimalField(max_digits=9, decimal_places=2, null=True, blank=True)
+    # Un proyecto en estudio que Moden aparta de la planificacion sin borrarlo.
+    oculto_planificacion = models.BooleanField(default=False)
     # Archivado: sus ficheros se descargaron en un .zip y se borraron de la
     # plataforma; sus datos de fabricacion siguen en las estadisticas.
     archivado_at = models.DateTimeField(null=True, blank=True)

@@ -149,7 +149,50 @@ export interface OfficeWorker { id: number; nombre: string; activo: boolean; col
 /** Donde va un forjado en su edificio, de abajo arriba. */
 export type PlantaTipo = 'SOTANO' | 'SEMISOTANO' | 'BAJA' | 'ENTREPLANTA' | 'PLANTA' | 'CUBIERTA' | 'CASETON';
 /** Edificio: agrupa sus forjados (proyectos). Es de una sola ferralla. */
-export interface Edificio { id: number; nombre: string; usuario: number | null; forjados: number; }
+export interface Edificio {
+    id: number; nombre: string; usuario: number | null; forjados: number;
+    /** Bastidores que caben en la parcela de la obra (Planificacion 2); null: sin parcela. */
+    parcela_bastidores?: number | null;
+}
+
+/** Una pastilla (forjado) de una planta en el editor de edificios. */
+export interface PastillaEdificio {
+    id: number | null;
+    nombre: string;
+    /** Dias laborables desde la pastilla anterior de su planta (la primera, 0). */
+    dias: number;
+    proyecto?: string;
+    fecha?: string | null;
+    fecha_ferralla?: string | null;
+    modulos?: number;
+    modulos_subidos?: number;
+    en_estudio?: boolean;
+}
+
+/** Una planta en el editor de edificios. */
+export interface PlantaEdificio {
+    tipo: string | null;
+    numero: number | null;
+    etiqueta?: string;
+    nombre?: string;
+    metros: number | null;
+    /** Dias laborables desde la primera pastilla de la planta anterior (la primera, 0). */
+    dias: number;
+    pastillas: PastillaEdificio[];
+}
+
+/** Un edificio en el editor: nombre, inicio y plantas. */
+export interface EdificioPlantas {
+    id: number | null;
+    nombre: string;
+    usuario: number | null;
+    parcela_bastidores: number | null;
+    fecha_inicio: string | null;
+    /** Todo en estudio (o nuevo): se puede borrar entero. */
+    en_estudio: boolean;
+    plantas: PlantaEdificio[];
+    metros_por_modulo?: number;
+}
 export interface CalendarEvent {
     id: number; titulo: string; tipo: 'EVENTO' | 'VACACIONES' | 'FESTIVO';
     inicio: string; fin: string; proyecto: number | null; trabajadores: number[]; notas: string;
@@ -959,6 +1002,8 @@ export interface AcopioExceso {
 /** Un proyecto en la planificacion de Moden: la tarjeta de la ferralla y si es fantasma. */
 export interface PlanificacionModenProyecto extends PlanificacionTarjeta {
     fantasma: boolean;
+    /** En estudio y apartado de la planificacion con el ojo: sale en la lista pero no cuenta. */
+    oculto?: boolean;
     /** Real, pero la ferralla aun no lo ha aceptado. */
     pendiente_aceptar: boolean;
     modulos_pendientes: number;
@@ -980,6 +1025,15 @@ export interface NoLlega {
     faltan: number;
 }
 
+/** La parcela de un edificio en la Planificacion 2: lo que cabe, lo mas que espera y los dias llena. */
+export interface ParcelaEdificio {
+    edificio: number;
+    nombre: string;
+    parcela: number;
+    maximo: number;
+    llena: string[];
+}
+
 /** Un dia en que salen mas camiones de los que saca la ferralla. */
 export interface SobrecargaCamiones {
     fecha: string;
@@ -995,6 +1049,11 @@ export interface PlanificacionModenFerralla {
     proyectos: PlanificacionModenProyecto[];
     /** Camiones que saca al dia y los dias en que salen mas de los que puede, con lo real y con lo que esta en estudio. */
     camiones?: { por_dia: number; sobrecargas_real: SobrecargaCamiones[]; sobrecargas_con_fantasmas: SobrecargaCamiones[] };
+    /** Pestana 2: lo que espera en la parcela de cada edificio, con lo real y con lo que esta en estudio. */
+    parcelas_real?: ParcelaEdificio[];
+    parcelas_con_fantasmas?: ParcelaEdificio[];
+    /** Pestana 2: los edificios con algo por montar, para poner sus parcelas. */
+    edificios?: Array<{ id: number; nombre: string; parcela_bastidores: number | null; en_estudio: boolean }>;
     /** Modulos que fabrica al dia como mucho (lo pone Moden); null: no se mira lo que no llega. */
     modulos_dia_max?: number | null;
     /** Con el patio y ese maximo, lo que no llega a sus camiones. */
@@ -1023,6 +1082,8 @@ export interface PlanificacionModenFerralla {
         manda_real: string | null;
         manda_con_fantasmas: string | null;
         fantasmas: number;
+        /** Proyectos en estudio apartados con el ojo. */
+        ocultos?: number;
         modulos_real: number;
         modulos_fantasmas: number;
         kilos_real: number;
@@ -1417,6 +1478,33 @@ export class ApiService {
         return this.http.post<Edificio>(`${this.baseUrl}/edificios/`, data, { headers: this.getHeaders() });
     }
 
+    /** Un edificio en el editor: sus plantas de abajo arriba con sus pastillas. */
+    getEdificioPlantas(id: number): Observable<EdificioPlantas> {
+        return this.http.get<EdificioPlantas>(`${this.baseUrl}/edificios/${id}/plantas/`, { headers: this.getHeaders() });
+    }
+
+    /** Guarda el edificio del editor: crea, cambia y quita sus forjados. */
+    guardarEdificioPlantas(id: number, datos: EdificioPlantas): Observable<EdificioPlantas> {
+        return this.http.put<EdificioPlantas>(`${this.baseUrl}/edificios/${id}/plantas/`, datos, { headers: this.getHeaders() });
+    }
+
+    /** Alta de un edificio con sus plantas (en estudio o para la ferralla). */
+    crearEdificioConPlantas(datos: EdificioPlantas): Observable<EdificioPlantas> {
+        return this.http.post<EdificioPlantas>(`${this.baseUrl}/edificios/con-plantas/`, datos, { headers: this.getHeaders() });
+    }
+
+    /** Los festivos de una ferralla: el editor de edificios cuenta los laborables como el servidor. */
+    getFestivosFerralla(usuarioId: number): Observable<string[]> {
+        return this.http.get<string[]>(`${this.baseUrl}/edificios/festivos/`, {
+            headers: this.getHeaders(), params: { usuario: String(usuarioId) },
+        });
+    }
+
+    /** Borra un edificio con todos sus forjados (solo si todo esta en estudio). */
+    deleteEdificio(id: number): Observable<void> {
+        return this.http.delete<void>(`${this.baseUrl}/edificios/${id}/`, { headers: this.getHeaders() });
+    }
+
     /** Archivar, paso 1: enlace firmado al .zip con todo el proyecto. */
     prepararArchivoProyecto(id: number): Observable<{ url: string; nombre: string }> {
         return this.http.post<{ url: string; nombre: string }>(`${this.baseUrl}/proyectos/${id}/archivo/`, {}, { headers: this.getHeaders() });
@@ -1592,8 +1680,12 @@ export class ApiService {
 
     /** Sustituye las capacidades de acopio de una ferralla (lista vacia: sin limite). */
     /** Capacidades del patio y, si se pasa, lo que fabrica al dia como mucho (null: no se sabe). */
-    guardarAcopio(usuarioId: number, capacidades: AcopioCapacidad[], modulosDiaMax?: number | null): Observable<AcopioCapacidad[]> {
-        const cuerpo = modulosDiaMax === undefined ? { capacidades } : { capacidades, modulos_dia_max: modulosDiaMax };
+    guardarAcopio(
+        usuarioId: number, capacidades: AcopioCapacidad[], modulosDiaMax?: number | null,
+        parcelas?: Array<{ edificio: number; bastidores: number | null }>,
+    ): Observable<AcopioCapacidad[]> {
+        const cuerpo: Record<string, unknown> = modulosDiaMax === undefined ? { capacidades } : { capacidades, modulos_dia_max: modulosDiaMax };
+        if (parcelas?.length) cuerpo['parcelas'] = parcelas;
         return this.http.put<AcopioCapacidad[]>(
             `${this.baseUrl}/planificacion-moden/acopio/${usuarioId}/`, cuerpo, { headers: this.getHeaders() },
         );

@@ -12,8 +12,12 @@ fabrico el ultimo dia con fabricacion. Dos pestanas (``?vista=``):
 1. El plan de siempre, el minimo que se le pide a la ferralla, y lo que eso
    deja en su patio si cada obra sale entera el dia antes de su montaje y
    cuando se fabrica cada obra. Informa; como se apanan, es cosa suya.
-2. Con lo que cabe en su patio y los camiones de cada obra (api/acopio.py):
-   donde frena, que sale de mas y que no llega.
+2. Con lo que cabe en su patio y en la parcela de cada edificio
+   (api/acopio.py, ``plan_con_parcelas``): donde frena y que no llega. Los
+   camiones ya no cuentan aqui (siguen en la ficha de cada forjado).
+
+Lo que esta en estudio y Moden aparta con el ojo (``oculto_planificacion``)
+sale en la lista, pero no cuenta en nada.
 """
 from datetime import date, timedelta
 
@@ -25,12 +29,14 @@ from rest_framework import permissions
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from .acopio import acopio_para_grafica, capacidad_el, capacidades_de, modulos_dia_max_de
-from .models import AcopioCapacidad, Camion, Modulo, Proyecto, UserProfile
+from .acopio import (
+    acopio_para_grafica, capacidad_el, capacidades_de, modulos_dia_max_de, parcelas_para_grafica,
+)
+from .models import AcopioCapacidad, Camion, Edificio, Modulo, Proyecto, UserProfile
 from .planificacion import _es_oficina, _ferralla, _tarjeta, kilos_de_modulos, pesos_medios, sumar_meses
 from .planning import (
-    PATIO_AL_MONTAJE, PATIO_LIMITA, annotated_projects, dias_laborables, fecha_de_montaje, festivos_de,
-    plan_ferralla,
+    PATIO_AL_MONTAJE, PATIO_LIMITA, _base_demand, annotated_projects, dias_laborables, fecha_de_montaje,
+    festivos_de, plan_ferralla,
 )
 
 MESES_VISTA = 6
@@ -50,13 +56,6 @@ def _ritmo_por_dia(plan, festivos):
     return ritmos
 
 
-def _sobrecargas(plan, hasta):
-    return [
-        {'fecha': dia.isoformat(), 'camiones': round(camiones, 1)}
-        for dia, camiones in plan['sobrecargas'] if dia <= hasta
-    ]
-
-
 def planificacion_ferralla(usuario, desde, hasta, vista=VISTA_MINIMO):
     festivos = festivos_de(usuario.id)
     patio = PATIO_LIMITA if vista == VISTA_PATIO else PATIO_AL_MONTAJE
@@ -72,6 +71,12 @@ def planificacion_ferralla(usuario, desde, hasta, vista=VISTA_MINIMO):
 
     # Lo que se entrega en estos seis meses y lo que aun no esta hecho (sin
     # fecha o con la entrega ya pasada), aceptado o no por la ferralla.
+    # Lo que esta en estudio y Moden ha apartado (el ojo) sale en la lista,
+    # para volver a verlo, pero no cuenta en nada.
+    def plan_de(proyecto):
+        plan = con_fantasmas['proyectos'].get(proyecto.pk)
+        return plan if plan is not None else _base_demand(proyecto, desde, festivos)
+
     proyectos = []
     for proyecto in annotated_projects(
         Proyecto.objects.filter(usuario=usuario, archivado_at__isnull=True)
@@ -80,7 +85,7 @@ def planificacion_ferralla(usuario, desde, hasta, vista=VISTA_MINIMO):
         if entrega is not None and entrega > hasta:
             continue
         en_vista = entrega is not None and entrega >= desde
-        if en_vista or con_fantasmas['proyectos'][proyecto.pk]['estado'] != 'COMPLETADO':
+        if en_vista or plan_de(proyecto)['estado'] != 'COMPLETADO':
             proyectos.append(proyecto)
     proyectos.sort(key=lambda p: (fecha_de_montaje(p) or date.max, p.orden_planta, p.nombre))
     kilos = kilos_de_modulos(proyectos)
@@ -88,20 +93,20 @@ def planificacion_ferralla(usuario, desde, hasta, vista=VISTA_MINIMO):
 
     filas = []
     for proyecto in proyectos:
-        plan = con_fantasmas['proyectos'][proyecto.pk]
+        plan = plan_de(proyecto)
+        oculto = proyecto.fantasma and proyecto.oculto_planificacion
         fila = _tarjeta(proyecto, kilos.get(proyecto.pk), plan, medios)
         fila.update({
             'fantasma': proyecto.fantasma,
+            'oculto': oculto,
             'pendiente_aceptar': not proyecto.fantasma and proyecto.aceptado_por_ferralla_at is None,
             'modulos_pendientes': plan['modulos_pendientes'],
-            # Cuando se fabrica y (en la vista del patio) cuando salen sus
-            # camiones, con lo que esta en estudio.
-            'fabricacion_inicio': plan['fabricacion_inicio'],
-            'fabricacion_fin': plan['fabricacion_fin'],
+            # Cuando se fabrica, con lo que esta en estudio.
+            'fabricacion_inicio': None if oculto else plan['fabricacion_inicio'],
+            'fabricacion_fin': None if oculto else plan['fabricacion_fin'],
         })
-        if vista == VISTA_PATIO:
-            fila['envio'] = con_fantasmas['envios'].get(proyecto.pk)
         filas.append(fila)
+    cuentan = [fila for fila in filas if not fila['oculto']]
 
     entregas = [
         {
@@ -112,15 +117,15 @@ def planificacion_ferralla(usuario, desde, hasta, vista=VISTA_MINIMO):
             'fantasma': fila['fantasma'],
             'modulos_pendientes': fila['modulos_pendientes'],
         }
-        for fila in filas
+        for fila in cuentan
         if fila['fecha_entrega'] and fila['fecha_entrega'] >= desde.isoformat()
     ]
 
     def suma(campo, fantasma):
-        return sum(fila[campo] or 0 for fila in filas if fila['fantasma'] == fantasma)
+        return sum(fila[campo] or 0 for fila in cuentan if fila['fantasma'] == fantasma)
 
     def kilos_de(fantasma):
-        return round(sum(fila['kilos']['total'] or 0 for fila in filas if fila['fantasma'] == fantasma), 2)
+        return round(sum(fila['kilos']['total'] or 0 for fila in cuentan if fila['fantasma'] == fantasma), 2)
 
     datos = {
         'ferralla': _ferralla(usuario),
@@ -137,7 +142,8 @@ def planificacion_ferralla(usuario, desde, hasta, vista=VISTA_MINIMO):
             # Si el ritmo de hoy lo frena el patio lleno, hasta cuando.
             'acopio_frena_real': _frena(real),
             'acopio_frena_con_fantasmas': _frena(con_fantasmas),
-            'fantasmas': sum(fila['fantasma'] for fila in filas),
+            'fantasmas': sum(fila['fantasma'] for fila in cuentan),
+            'ocultos': sum(fila['oculto'] for fila in filas),
             'modulos_real': suma('modulos_pendientes', False),
             'modulos_fantasmas': suma('modulos_pendientes', True),
             'kilos_real': kilos_de(False),
@@ -148,20 +154,39 @@ def planificacion_ferralla(usuario, desde, hasta, vista=VISTA_MINIMO):
         # Lo que habria en el patio si cada obra sale entera el dia antes de su montaje.
         datos['patio'] = _patio_al_montaje(usuario, real, con_fantasmas, dias_vista)
         return datos
+    edificios = _edificios_por_montar(usuario, desde)
+    nombres = {edificio['id']: edificio['nombre'] for edificio in edificios}
     datos.update({
         'acopio': _acopio(real, con_fantasmas, dias_vista),
         # Lo que puede fabricar al dia como mucho (Moden) y, con eso y el patio, lo que no llega.
         'modulos_dia_max': modulos_dia_max_de(usuario.id),
         'no_llegan_real': real['no_llegan'],
         'no_llegan_con_fantasmas': con_fantasmas['no_llegan'],
-        'camiones': {
-            'por_dia': con_fantasmas['camiones_por_dia'],
-            # Dias en que salen mas camiones de los que puede: con lo real y con lo que esta en estudio.
-            'sobrecargas_real': _sobrecargas(real, hasta),
-            'sobrecargas_con_fantasmas': _sobrecargas(con_fantasmas, hasta),
-        },
+        # Lo que espera en la parcela de cada edificio (con lo real y con lo que
+        # esta en estudio) y los edificios por montar, para poner sus parcelas.
+        'parcelas_real': parcelas_para_grafica(real['acopio'], dias_vista, nombres),
+        'parcelas_con_fantasmas': parcelas_para_grafica(con_fantasmas['acopio'], dias_vista, nombres),
+        'edificios': edificios,
     })
     return datos
+
+
+def _edificios_por_montar(usuario, desde):
+    """Los edificios de la ferralla con algun forjado vivo por montar (lo en
+    estudio y apartado no cuenta), con su parcela."""
+    edificios = {}
+    for proyecto in Proyecto.objects.filter(
+        usuario=usuario, archivado_at__isnull=True, montaje_realizado_at__isnull=True, edificio__isnull=False,
+    ).select_related('edificio'):
+        montaje = fecha_de_montaje(proyecto)
+        if montaje is None or montaje < desde or (proyecto.fantasma and proyecto.oculto_planificacion):
+            continue
+        fila = edificios.setdefault(proyecto.edificio_id, {
+            'id': proyecto.edificio_id, 'nombre': proyecto.edificio.nombre,
+            'parcela_bastidores': proyecto.edificio.parcela_bastidores, 'en_estudio': True,
+        })
+        fila['en_estudio'] = fila['en_estudio'] and proyecto.fantasma
+    return sorted(edificios.values(), key=lambda e: e['nombre'])
 
 
 def _patio_al_montaje(usuario, real, con_fantasmas, dias):
@@ -406,7 +431,26 @@ class AcopioCapacidadView(APIView):
             if desde in limpias:
                 return Response({'detail': f'Hay dos capacidades para el {desde:%d/%m/%Y}.'}, status=400)
             limpias[desde] = bastidores
+        # La parcela de cada edificio (vacio: sin parcela), si vienen.
+        parcelas = request.data.get('parcelas', [])
+        if not isinstance(parcelas, list) or len(parcelas) > 500:
+            return Response({'detail': 'Envía las parcelas como [{edificio, bastidores}].'}, status=400)
+        nuevas = {}
+        for fila in parcelas:
+            try:
+                edificio = int(fila.get('edificio'))
+                bastidores = fila.get('bastidores')
+                bastidores = None if bastidores in (None, '') else int(bastidores)
+            except (AttributeError, TypeError, ValueError):
+                return Response({'detail': 'La parcela de cada edificio es un número de bastidores.'}, status=400)
+            if bastidores is not None and not 0 <= bastidores <= 100000:
+                return Response({'detail': 'Los bastidores de una parcela tienen que ser 0 o más.'}, status=400)
+            nuevas[edificio] = bastidores
+        if nuevas and Edificio.objects.filter(pk__in=nuevas, usuario=usuario).count() != len(nuevas):
+            return Response({'detail': 'Algún edificio no es de esta ferralla.'}, status=400)
         with transaction.atomic():
+            for edificio, bastidores in nuevas.items():
+                Edificio.objects.filter(pk=edificio).update(parcela_bastidores=bastidores)
             if cambia_maximo and not UserProfile.objects.filter(user=usuario).update(modulos_dia_max=maximo):
                 UserProfile.objects.create(user=usuario, modulos_dia_max=maximo)
             AcopioCapacidad.objects.filter(usuario=usuario).delete()

@@ -79,14 +79,14 @@ class AcopioPlanTests(TestCase):
         self.assertEqual(con['manda_nombre'], sin['manda_nombre'])
 
     def test_el_patio_lleno_frena_y_despues_aprieta(self):
-        # P1 (10 modulos, 2 bastidores) sale el viernes 18; P2 (50, 10) el 02/10.
+        # P1 (10 modulos, 2 bastidores) se monta el lunes 21; P2 (50, 10) el 05/10.
         self.forjado('P1', date(2026, 9, 21), 10, 2)
         p2 = self.forjado('P2', date(2026, 10, 5), 50, 10)
         sin = plan_patio(self.ferralla.pk, LUNES)
         # Sin limite: 60 modulos en 15 dias, 4 al dia desde hoy.
         self.assertEqual(sin['ritmo'], 4.0)
 
-        # Hasta que sale P1 solo caben sus 2 bastidores; despues, 12.
+        # Hasta el montaje de P1 solo caben sus 2 bastidores; despues, 12.
         AcopioCapacidad.objects.create(usuario=self.ferralla, desde=LUNES, bastidores=2)
         AcopioCapacidad.objects.create(usuario=self.ferralla, desde=date(2026, 9, 19), bastidores=12)
         plan = plan_patio(self.ferralla.pk, LUNES)
@@ -94,24 +94,25 @@ class AcopioPlanTests(TestCase):
         for dia in dias_laborables(LUNES, date(2026, 10, 5), frozenset()):
             en_patio, caben = acopio.ocupacion(dia)
             self.assertLessEqual(en_patio, caben + 1e-6, dia)
-        # Hasta el jueves solo P1 (2,5 al dia): el patio esta lleno. El viernes
-        # sale P1 y su sitio vale ya ese dia; despues, los 50 de P2 en 11 dias.
+        # Hasta el viernes solo P1 (2 al dia): el patio se llena. El lunes 21
+        # su montaje se lo lleva y ese dia ya vale su sitio: los 50 de P2 en 10 dias.
         self.assertEqual([(t['ritmo'], t['dias'], t['motivo']) for t in plan['tramos']],
-                         [(2.5, 4, 'acopio'), (4.5, 11, 'montaje')])
+                         [(2.0, 5, 'acopio'), (5.0, 10, 'montaje')])
         self.assertIsNone(plan['manda_nombre'])
-        self.assertEqual(plan['proyectos'][p2.pk]['fabricacion_inicio'], '2026-09-18')
+        self.assertEqual(plan['proyectos'][p2.pk]['fabricacion_inicio'], '2026-09-21')
         self.assertEqual(acopio.excesos, [])
-        # El jueves esta P1 entero esperando su camion; el viernes, ya salido, lo de P2.
-        self.assertEqual(round(acopio.ocupacion(date(2026, 9, 17))[0], 6), 2.0)
-        self.assertEqual(round(acopio.ocupacion(date(2026, 9, 18))[0], 3), 0.909)
+        self.assertEqual(round(acopio.ocupacion(date(2026, 9, 17))[0], 6), 1.6)
+        self.assertEqual(round(acopio.ocupacion(date(2026, 9, 18))[0], 6), 2.0)
+        self.assertEqual(round(acopio.ocupacion(date(2026, 9, 21))[0], 6), 1.0)
 
-    def test_un_forjado_que_no_cabe_entero_deja_lo_ultimo_para_el_dia_que_sale(self):
+    def test_un_forjado_que_no_cabe_entero_se_pasa_lo_justo_su_ultimo_dia(self):
         self.forjado('Grande', date(2026, 9, 28), 60, 12)
         AcopioCapacidad.objects.create(usuario=self.ferralla, desde=LUNES, bastidores=8)
         plan = plan_patio(self.ferralla.pk, LUNES)
-        # Caben 8 de sus 12: el viernes, mientras salen los camiones, se hacen los 4 que faltan.
+        # Caben 8 de sus 12 y tiene que estar entero el viernes, antes del
+        # montaje: los 4 que no caben, ese dia, y se apuntan como exceso.
         self.assertEqual([(t['ritmo'], t['dias']) for t in plan['tramos']], [(4.4, 9), (20.0, 1)])
-        self.assertEqual(plan['acopio'].excesos, [])
+        self.assertEqual(plan['acopio'].resumen()['excesos'], [{'fecha': '2026-09-25', 'bastidores': 4.0}])
 
     def test_lo_hecho_que_no_cabe_se_apunta_como_exceso(self):
         hecho = self.forjado('Hecho', date(2026, 9, 28), 60, 12)
@@ -120,28 +121,72 @@ class AcopioPlanTests(TestCase):
         AcopioCapacidad.objects.create(usuario=self.ferralla, desde=LUNES, bastidores=8)
         plan = plan_patio(self.ferralla.pk, LUNES)
         excesos = plan['acopio'].resumen()['excesos']
-        # Hay 12 donde caben 8 hasta que sale (viernes 25): nada mas hasta entonces.
+        # Hay 12 donde caben 8 hasta su montaje (lunes 28): nada mas hasta entonces.
         self.assertEqual((excesos[0], excesos[-1]), (
-            {'fecha': '2026-09-14', 'bastidores': 4.0}, {'fecha': '2026-09-24', 'bastidores': 4.0},
+            {'fecha': '2026-09-14', 'bastidores': 4.0}, {'fecha': '2026-09-25', 'bastidores': 4.0},
         ))
         self.assertEqual([(t['ritmo'], t['dias'], t['motivo']) for t in plan['tramos']],
-                         [(0.0, 9, 'acopio'), (3.3, 6, 'montaje')])
+                         [(0.0, 10, 'acopio'), (4.0, 5, 'montaje')])
 
-    def test_lo_ya_fabricado_ocupa_hasta_que_sale(self):
+    def test_lo_ya_fabricado_ocupa_hasta_su_montaje(self):
         uno = self.forjado('Hecho', date(2026, 9, 28), 20, 4)
         uno.modulos.update(estado='COMPLETADO')
         self.forjado('Siguiente', date(2026, 10, 5), 20, 4)
         AcopioCapacidad.objects.create(usuario=self.ferralla, desde=LUNES, bastidores=6)
         plan = plan_patio(self.ferralla.pk, LUNES)
-        # Caben 6 y hay 4 de lo hecho: hasta el jueves 24 solo 2 bastidores
-        # mas (10 modulos en 9 dias); desde que sale (viernes 25), los otros 10 en 6.
+        # Caben 6 y hay 4 de lo hecho: hasta el viernes 25 solo 2 bastidores
+        # mas (10 modulos en 10 dias); desde su montaje (lunes 28), los otros 10 en 5.
         self.assertEqual([(t['ritmo'], t['dias'], t['motivo']) for t in plan['tramos']],
-                         [(1.1, 9, 'acopio'), (1.7, 6, 'montaje')])
+                         [(1.0, 10, 'acopio'), (2.0, 5, 'montaje')])
         ocupacion = plan['acopio'].ocupacion
-        self.assertEqual(round(ocupacion(LUNES)[0], 3), 4.222)
-        self.assertEqual(round(ocupacion(date(2026, 9, 24))[0], 6), 6.0)
-        self.assertEqual(round(ocupacion(date(2026, 9, 25))[0], 3), 2.333)
+        self.assertEqual(round(ocupacion(LUNES)[0], 6), 4.2)
+        self.assertEqual(round(ocupacion(date(2026, 9, 25))[0], 6), 6.0)
+        self.assertEqual(round(ocupacion(date(2026, 9, 28))[0], 6), 2.4)
         self.assertEqual(ocupacion(date(2026, 9, 28))[1], 6)
+
+    def test_ya_montado_no_ocupa(self):
+        hecho = self.forjado('Hecho', date(2026, 9, 28), 30, 6)
+        hecho.modulos.update(estado='COMPLETADO')
+        self.forjado('Siguiente', date(2026, 10, 5), 10, 2)
+        AcopioCapacidad.objects.create(usuario=self.ferralla, desde=LUNES, bastidores=10)
+        # Lo hecho (6) y lo del primer dia de la siguiente (10 modulos en 15 dias, a 5 por bastidor).
+        self.assertEqual(round(plan_patio(self.ferralla.pk, LUNES)['acopio'].ocupacion(LUNES)[0], 3), 6.133)
+        # Se monto antes de tiempo: ya no espera.
+        Proyecto.objects.filter(pk=hecho.pk).update(montaje_realizado_at=timezone.make_aware(timezone.datetime(2026, 9, 11, 12)))
+        self.assertEqual(round(plan_patio(self.ferralla.pk, LUNES)['acopio'].ocupacion(LUNES)[0], 3), 0.133)
+
+    def test_lo_de_cada_edificio_va_a_su_parcela_y_lo_que_no_cabe_al_patio(self):
+        from .models import Edificio
+
+        arkaiate = Edificio.objects.create(nombre='ARKAIATE', usuario=self.ferralla)
+        otro = Edificio.objects.create(nombre='OTRO', usuario=self.ferralla)
+        p1 = self.forjado('ARKAIATE_P1', date(2026, 9, 28), 30, 6)
+        p2 = self.forjado('ARKAIATE_P2', date(2026, 10, 5), 30, 6)
+        o1 = self.forjado('OTRO_P1', date(2026, 10, 5), 10, 2)
+        Proyecto.objects.filter(pk__in=[p1.pk, p2.pk]).update(edificio=arkaiate)
+        Proyecto.objects.filter(pk=o1.pk).update(edificio=otro)
+        AcopioCapacidad.objects.create(usuario=self.ferralla, desde=LUNES, bastidores=2)
+        # Sin parcelas todo espera en el patio: P1 entero (6) no cabe en 2.
+        sin = plan_patio(self.ferralla.pk, LUNES)
+        self.assertTrue(sin['acopio'].excesos)
+        # Con 10 en la parcela de ARKAIATE: sus dos plantas caben alli (la P1 se
+        # va el lunes 28) y en el patio solo lo de OTRO, que no tiene parcela.
+        Edificio.objects.filter(pk=arkaiate.pk).update(parcela_bastidores=10)
+        plan = plan_patio(self.ferralla.pk, LUNES)
+        acopio = plan['acopio']
+        self.assertEqual(acopio.excesos, [])
+        for dia in dias_laborables(LUNES, date(2026, 10, 5), frozenset()):
+            en_patio, caben = acopio.ocupacion(dia)
+            self.assertLessEqual(en_patio, caben + 1e-6, dia)
+            self.assertLessEqual(acopio.en_parcelas(dia).get(arkaiate.pk, 0), 10 + 1e-6, dia)
+        # El viernes 25 espera la P1 entera (6) y algo de la P2 en la parcela.
+        self.assertGreaterEqual(acopio.en_parcelas(date(2026, 9, 25))[arkaiate.pk], 6 - 1e-6)
+        from .planificacion_moden import planificacion_ferralla
+
+        datos = planificacion_ferralla(self.ferralla, LUNES, date(2026, 10, 30), vista=2)
+        self.assertEqual([(e['nombre'], e['parcela_bastidores']) for e in datos['edificios']],
+                         [('ARKAIATE', 10), ('OTRO', None)])
+        self.assertEqual([(p['nombre'], p['parcela']) for p in datos['parcelas_real']], [('ARKAIATE', 10)])
 
     def test_marca_los_dias_con_el_patio_lleno_y_dice_lo_que_no_llega(self):
         from .models import UserProfile
@@ -149,7 +194,7 @@ class AcopioPlanTests(TestCase):
         proyecto = self.forjado('P', date(2026, 9, 28), 30, 6)
         AcopioCapacidad.objects.create(usuario=self.ferralla, desde=LUNES, bastidores=4)
         plan = plan_patio(self.ferralla.pk, LUNES)
-        # Caben 4 de sus 6 bastidores: el viernes empieza lleno y solo se hace lo que sale.
+        # Caben 4 de sus 6 bastidores: el viernes empieza lleno y solo se hace lo que no cabe.
         self.assertEqual(plan['acopio'].llenos, [date(2026, 9, 25)])
         # Sin saber lo que fabrican al dia, no se puede decir que no llega.
         self.assertEqual(plan['no_llegan'], [])
@@ -223,7 +268,8 @@ class AcopioPantallasTests(APITestCase):
         # Con el proyecto en estudio (10 modulos mas, a 5 por bastidor) el patio se llena el jueves.
         self.assertEqual(jueves, {'fecha': '2026-09-17', 'real': 1.6, 'con_fantasmas': 3.0, 'capacidad': 3})
         self.assertEqual(moden['excesos_real'], [])
-        self.assertEqual(moden['excesos_con_fantasmas'], [])
+        # Los dos se montan el lunes: el viernes tienen que estar los 4 bastidores donde caben 3.
+        self.assertEqual(moden['excesos_con_fantasmas'], [{'fecha': '2026-09-18', 'bastidores': 1.0}])
         # El viernes empieza con el patio lleno, solo con lo que esta en estudio.
         self.assertEqual((moden['llenos_real'], moden['llenos_con_fantasmas']), ([], ['2026-09-18']))
 
@@ -243,8 +289,8 @@ class AcopioPantallasTests(APITestCase):
         self.assertEqual(patio['2026-09-17'], (1.6, 3.2, 3))
         self.assertEqual(patio['2026-09-18'], (0.0, 0.0, 3))
         self.assertEqual(datos['patio']['capacidades'], [{'desde': '2026-09-14', 'bastidores': 3}])
-        # Ni camiones ni lo que no llega: eso es la planificacion 2.
-        for clave in ('acopio', 'camiones', 'no_llegan_real', 'modulos_dia_max'):
+        # Ni parcelas ni lo que no llega: eso es la planificacion 2.
+        for clave in ('acopio', 'camiones', 'no_llegan_real', 'modulos_dia_max', 'parcelas_real', 'edificios'):
             self.assertNotIn(clave, datos)
         # Cuando se fabrica cada obra, con lo que esta en estudio: primero P1 y despues el estudio.
         self.assertEqual({p['nombre']: (p['fabricacion_inicio'], p['fabricacion_fin']) for p in datos['proyectos']},
@@ -260,7 +306,9 @@ class AcopioPantallasTests(APITestCase):
         ferralla = next(f for f in uno.data['ferrallas'] if f['ferralla']['id'] == self.ferralla.pk)
         self.assertIn('patio', ferralla)
         ferralla = next(f for f in dos.data['ferrallas'] if f['ferralla']['id'] == self.ferralla.pk)
-        self.assertIn('camiones', ferralla)
+        self.assertIn('edificios', ferralla)
+        # Los camiones ya no salen en la planificacion.
+        self.assertNotIn('camiones', ferralla)
         self.client.force_authenticate(self.ferralla)
         self.assertEqual(self.client.get('/api/planificacion-moden/?vista=2').status_code, 403)
 
@@ -297,21 +345,23 @@ class CamionesTests(APITestCase):
         self.assertEqual([(c['fecha'], c['bastidores']) for c in datos['camiones']],
                          [('2026-09-25', 4), ('2026-09-25', 4), ('2026-09-25', 2)])
 
-    def test_mover_un_camion_antes_adelanta_sus_bastidores(self):
+    def test_mover_un_camion_se_guarda_en_la_ficha_pero_no_cambia_la_planificacion_2(self):
         proyecto = self.forjado('P', date(2026, 9, 28), 30, 6)
-        self.assertEqual([(t['ritmo'], t['dias']) for t in plan_patio(self.ferralla.pk, LUNES)['tramos']], [(3.0, 10)])
+        AcopioCapacidad.objects.create(usuario=self.ferralla, desde=LUNES, bastidores=100)
+        antes = plan_patio(self.ferralla.pk, LUNES)
+        self.assertEqual([(t['ritmo'], t['dias']) for t in antes['tramos']], [(3.0, 10)])
         self.client.force_authenticate(self.oficina)
         respuesta = self.client.put(self.url(proyecto), {'camiones': [{'fecha': '2026-09-18', 'bastidores': 4}]}, format='json')
         self.assertEqual(respuesta.status_code, 200, respuesta.data)
         # Lo que no lleva el camion movido sale por defecto el dia antes del montaje.
         self.assertEqual([(c['fecha'], c['bastidores'], c['por_defecto']) for c in respuesta.data['camiones']],
                          [('2026-09-18', 4, False), ('2026-09-25', 2, True)])
-        # Sus 4 bastidores (20 modulos) para el viernes 18; los otros 10, despues.
-        self.assertEqual([(t['ritmo'], t['dias']) for t in plan_patio(self.ferralla.pk, LUNES)['tramos']],
-                         [(4.0, 5), (2.0, 5)])
+        # Desde el 02/12 los camiones no cuentan en el plan: sigue igual.
+        despues = plan_patio(self.ferralla.pk, LUNES)
+        self.assertEqual(despues['tramos'], antes['tramos'])
+        self.assertEqual((despues['envios'], despues['sobrecargas']), ({}, []))
         # Volver a los de por defecto.
         self.assertTrue(self.client.delete(self.url(proyecto)).data['por_defecto'])
-        self.assertEqual([(t['ritmo'], t['dias']) for t in plan_patio(self.ferralla.pk, LUNES)['tramos']], [(3.0, 10)])
 
     def test_la_ferralla_sigue_con_su_minimo_aunque_se_muevan_camiones(self):
         from .planning import period_target_summary
@@ -330,37 +380,6 @@ class CamionesTests(APITestCase):
         )
         # Con el patio (Planificacion 2 de Moden) si cambia.
         self.assertNotEqual(plan_patio(self.ferralla.pk, LUNES)['tramos'], sin['tramos'])
-
-    def test_mover_un_camion_antes_deja_sitio_en_el_patio(self):
-        proyecto = self.forjado('P', date(2026, 9, 28), 30, 6)
-        AcopioCapacidad.objects.create(usuario=self.ferralla, desde=LUNES, bastidores=4)
-        # Caben 4 de sus 6 bastidores: los otros 2 (10 modulos), el viernes que sale.
-        self.assertEqual([(t['ritmo'], t['dias']) for t in plan_patio(self.ferralla.pk, LUNES)['tramos']],
-                         [(2.2, 9), (10.0, 1)])
-        Camion.objects.create(proyecto=proyecto, orden=1, fecha=date(2026, 9, 18), bastidores=4)
-        plan = plan_patio(self.ferralla.pk, LUNES)
-        # Con un camion el viernes 18 se recupera su sitio: 4 al dia y luego 2.
-        self.assertEqual([(t['ritmo'], t['dias']) for t in plan['tramos']], [(4.0, 5), (2.0, 5)])
-        self.assertEqual(plan['acopio'].excesos, [])
-        self.assertEqual(round(plan['acopio'].ocupacion(date(2026, 9, 17))[0], 6), 3.2)
-        self.assertEqual(round(plan['acopio'].ocupacion(date(2026, 9, 18))[0], 6), 0.0)
-        self.assertEqual(round(plan['acopio'].ocupacion(date(2026, 9, 21))[0], 6), 0.4)
-
-    def test_un_camion_enviado_ya_no_ocupa(self):
-        hecho = self.forjado('Hecho', date(2026, 9, 28), 30, 6, hechos=30)
-        AcopioCapacidad.objects.create(usuario=self.ferralla, desde=LUNES, bastidores=10)
-        self.assertEqual(round(plan_patio(self.ferralla.pk, LUNES)['acopio'].ocupacion(LUNES)[0], 6), 6.0)
-        Camion.objects.create(proyecto=hecho, orden=1, fecha=date(2026, 9, 11), bastidores=4, enviado=True)
-        self.assertEqual(round(plan_patio(self.ferralla.pk, LUNES)['acopio'].ocupacion(LUNES)[0], 6), 2.0)
-
-    def test_si_un_camion_de_la_planta_siguiente_sale_antes_se_fabrica_antes(self):
-        primera = self.forjado('P1', date(2026, 10, 5), 30, 6)
-        segunda = self.forjado('P2', date(2026, 10, 12), 10, 2)
-        Camion.objects.create(proyecto=segunda, orden=1, fecha=date(2026, 9, 18), bastidores=2)
-        plan = plan_patio(self.ferralla.pk, LUNES)
-        self.assertEqual(plan['proyectos'][segunda.pk]['fabricacion_inicio'], '2026-09-14')
-        self.assertLessEqual(plan['proyectos'][segunda.pk]['fabricacion_fin'], '2026-09-18')
-        self.assertGreater(plan['proyectos'][primera.pk]['fabricacion_inicio'], '2026-09-14')
 
     def test_quien_los_mueve_y_que_se_acepta(self):
         proyecto = self.forjado('P', date(2026, 9, 28), 30, 6)
@@ -410,39 +429,29 @@ class RepartoCamionesTests(APITestCase):
         return cuenta
 
     def test_un_forjado_grande_empieza_a_salir_unos_dias_antes(self):
+        from .acopio import camiones_del_proyecto
+
         # 40 bastidores, 10 camiones: como mucho 4 al dia, lo mas tarde posible.
         proyecto = self.forjado('Grande', date(2026, 9, 28), 40)
         self.assertEqual(self.dias(proyecto), {'2026-09-23': 2, '2026-09-24': 4, '2026-09-25': 4})
-        envio = plan_patio(self.ferralla.pk, LUNES)['envios'][proyecto.pk]
+        envio = camiones_del_proyecto(proyecto, LUNES)['envio']
         self.assertEqual((envio['camiones'], envio['desde'], envio['hasta'], envio['dias'], envio['dias_minimos']),
                          (10, '2026-09-23', '2026-09-25', 3, 3))
 
-    def test_dos_forjados_seguidos_no_se_adelantan_y_avisan_de_los_camiones_de_mas(self):
-        # A se monta el lunes 28 y B el martes 29, 12 camiones cada uno. La obra
-        # no admite nada antes: cada uno sale en sus tres dias, aunque el 24 y
-        # el 25 salgan 8 donde caben 4.
+    def test_dos_forjados_seguidos_no_se_adelantan(self):
+        from .acopio import camiones_del_proyecto
+
+        # A se monta el lunes 28 y B el martes 29, 12 camiones cada uno: cada
+        # uno sale en sus tres dias en su ficha, aunque coincidan.
         a = self.forjado('A', date(2026, 9, 28), 48)
         b = self.forjado('B', date(2026, 9, 29), 48)
-        plan = plan_patio(self.ferralla.pk, LUNES)
-        self.assertEqual((plan['envios'][b.pk]['desde'], plan['envios'][b.pk]['hasta']), ('2026-09-24', '2026-09-28'))
-        self.assertEqual((plan['envios'][a.pk]['desde'], plan['envios'][a.pk]['hasta']), ('2026-09-23', '2026-09-25'))
-        self.assertEqual(plan['envios'][a.pk]['salidas'], [
+        envio_a = camiones_del_proyecto(a, LUNES)['envio']
+        envio_b = camiones_del_proyecto(b, LUNES)['envio']
+        self.assertEqual((envio_b['desde'], envio_b['hasta']), ('2026-09-24', '2026-09-28'))
+        self.assertEqual((envio_a['desde'], envio_a['hasta']), ('2026-09-23', '2026-09-25'))
+        self.assertEqual(envio_a['salidas'], [
             {'fecha': '2026-09-23', 'camiones': 4}, {'fecha': '2026-09-24', 'camiones': 4}, {'fecha': '2026-09-25', 'camiones': 4},
         ])
-        self.assertEqual(plan['sobrecargas'], [(date(2026, 9, 24), 8.0), (date(2026, 9, 25), 8.0)])
-
-    def test_con_un_camion_al_dia_el_patio_se_vacia_antes(self):
-        self.forjado('P', date(2026, 9, 28), 6, por_bastidor=5)
-        AcopioCapacidad.objects.create(usuario=self.ferralla, desde=LUNES, bastidores=4)
-        # Con 4 al dia sale todo el viernes: hasta entonces caben 4 de sus 6.
-        self.assertEqual([(t['ritmo'], t['dias']) for t in plan_patio(self.ferralla.pk, LUNES)['tramos']],
-                         [(2.2, 9), (10.0, 1)])
-        from .models import UserProfile
-
-        UserProfile.objects.create(user=self.ferralla, camiones_por_dia=1)
-        # Con uno al dia, el primero (4 bastidores) sale el jueves y deja su sitio.
-        self.assertEqual([(t['ritmo'], t['dias']) for t in plan_patio(self.ferralla.pk, LUNES)['tramos']],
-                         [(2.5, 8), (5.0, 2)])
 
     def test_los_dias_elegidos_reparten_parejo_y_nunca_menos_de_los_que_hacen_falta(self):
         proyecto = self.forjado('A', date(2026, 9, 28), 48)
@@ -461,38 +470,6 @@ class RepartoCamionesTests(APITestCase):
         pequeno.dias_envio = 5
         pequeno.save()
         self.assertEqual(self.dias(pequeno), {'2026-09-28': 1, '2026-09-30': 1, '2026-10-02': 1})
-
-    def test_un_forjado_que_empieza_a_salir_antes_no_se_hace_entero_antes(self):
-        a = self.forjado('A', date(2026, 9, 28), 20)
-        b = self.forjado('B', date(2026, 10, 5), 20)
-        b.dias_envio = 10
-        b.save()
-        plan = plan_patio(self.ferralla.pk, LUNES)
-        # B saca un camion el 21, el 23, el 25, el 30 y el 02; A, 2 el 24 y 3 el 25.
-        self.assertEqual((plan['envios'][b.pk]['desde'], plan['envios'][a.pk]['desde']), ('2026-09-21', '2026-09-24'))
-        # Se fabrica por camiones: el 25 tienen que estar los de B hasta ese dia
-        # y todo A (64 modulos), no B entero antes que A (que pediria 8 al dia).
-        self.assertEqual([(t['ritmo'], t['dias']) for t in plan['tramos']], [(6.4, 10), (3.2, 5)])
-        self.assertEqual(plan['proyectos'][b.pk]['fabricacion_inicio'], '2026-09-14')
-        self.assertLess(plan['proyectos'][a.pk]['fabricacion_fin'], plan['proyectos'][b.pk]['fabricacion_fin'])
-
-    def test_lo_en_estudio_sale_en_sus_dias_y_se_ve_lo_que_no_cabe(self):
-        real = self.forjado('Real', date(2026, 9, 29), 48)
-        estudio = self.forjado('Estudio', date(2026, 9, 28), 48, fantasma=True)
-        solo_real = plan_patio(self.ferralla.pk, LUNES)
-        con = plan_patio(self.ferralla.pk, LUNES, con_fantasmas=True)
-        self.assertEqual(con['envios'][real.pk], solo_real['envios'][real.pk])
-        self.assertEqual((con['envios'][real.pk]['desde'], con['envios'][real.pk]['hasta']), ('2026-09-24', '2026-09-28'))
-        # Tampoco el que esta en estudio se adelanta: los dias que coinciden salen de mas.
-        self.assertEqual((con['envios'][estudio.pk]['desde'], con['envios'][estudio.pk]['hasta']), ('2026-09-23', '2026-09-25'))
-        self.assertEqual(solo_real['sobrecargas'], [])
-        self.assertEqual(con['sobrecargas'], [(date(2026, 9, 24), 8.0), (date(2026, 9, 25), 8.0)])
-        from .planificacion_moden import planificacion_ferralla
-
-        camiones = planificacion_ferralla(self.ferralla, LUNES, LUNES + timedelta(days=60), vista=2)['camiones']
-        self.assertEqual(camiones['sobrecargas_real'], [])
-        self.assertEqual(camiones['sobrecargas_con_fantasmas'],
-                         [{'fecha': '2026-09-24', 'camiones': 8.0}, {'fecha': '2026-09-25', 'camiones': 8.0}])
 
     def test_la_ficha_guarda_el_dia_solo_de_los_movidos_y_avisa_si_salen_de_mas(self):
         proyecto = self.forjado('A', date(2026, 9, 28), 12)
@@ -523,13 +500,6 @@ class RepartoCamionesTests(APITestCase):
                          [(1, date(2026, 9, 11), True)])
         self.assertEqual([(c['fecha'], c['enviado']) for c in vuelta['camiones']],
                          [('2026-09-11', True), ('2026-09-25', False), ('2026-09-25', False)])
-
-        # Todos a mano el mismo dia: salen 12 camiones donde caben 4.
-        grande = self.forjado('B', date(2026, 10, 5), 48)
-        Camion.objects.bulk_create([
-            Camion(proyecto=grande, orden=i, fecha=date(2026, 10, 2), bastidores=4) for i in range(1, 13)
-        ])
-        self.assertEqual(plan_patio(self.ferralla.pk, LUNES)['sobrecargas'], [(date(2026, 10, 2), 12.0)])
 
     def test_moden_elige_los_camiones_al_dia_y_los_dias_de_envio(self):
         from .models import UserProfile

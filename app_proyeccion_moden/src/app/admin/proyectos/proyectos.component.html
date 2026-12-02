@@ -1,9 +1,12 @@
 <div class="page">
     <div class="page-header">
         <h1>Proyectos</h1>
-        <button type="button" class="btn" [class.btn-primary]="!showForm" (click)="toggleForm()">
-            {{ showForm ? 'Cancelar' : 'Nuevo proyecto' }}
-        </button>
+        <span class="header-acciones">
+            <button type="button" class="btn nuevo-edificio" (click)="editarEdificio(null)">Nuevo edificio</button>
+            <button type="button" class="btn" [class.btn-primary]="!showForm" (click)="toggleForm()">
+                {{ showForm ? 'Cancelar' : 'Nuevo proyecto' }}
+            </button>
+        </span>
     </div>
 
     <!-- Alta: solo nombre y ferralla; el resto se completa en el detalle. -->
@@ -53,7 +56,15 @@
                 }
             </div>
             <ng-container *ngFor="let project of group.visibles; let i = index">
-            <div class="edificio-title" *ngIf="edificioCabecera(group, i) as cabecera">{{ cabecera }}</div>
+            <div class="edificio-title" *ngIf="edificioCabecera(group, i) as cabecera">
+                <span>{{ cabecera }}</span>
+                @if (project.edificio && !group.archived) {
+                <button type="button" class="btn-icon editar-edificio" (click)="editarEdificio(project.edificio)"
+                    [attr.aria-label]="'Editar el edificio ' + project.edificio_nombre" title="Editar el edificio">
+                    <i class="fa fa-pencil" aria-hidden="true"></i>
+                </button>
+                }
+            </div>
             <div
                 class="project-row"
                 role="link"
@@ -127,3 +138,7 @@
         <div *ngIf="!loading && groupedProjects.length === 0" class="meta">{{ projects.length ? 'Ningún proyecto con estos filtros.' : 'No hay proyectos.' }}</div>
     </div>
 </div>
+
+@if (edificioEnEditor !== undefined) {
+<app-editor-edificio [edificioId]="edificioEnEditor" [ferrallas]="ferrallasOpciones" (cerrado)="cerrarEditor($event)" />
+}

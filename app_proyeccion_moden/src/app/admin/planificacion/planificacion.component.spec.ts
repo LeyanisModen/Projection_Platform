@@ -106,6 +106,7 @@ describe('PlanificacionComponent', () => {
     getPlanificacionModen: ReturnType<typeof vi.fn>; getUsers: ReturnType<typeof vi.fn>; createProyecto: ReturnType<typeof vi.fn>;
     guardarAcopio: ReturnType<typeof vi.fn>; guardarCamionesFerralla: ReturnType<typeof vi.fn>;
     getCamionesFerralla: ReturnType<typeof vi.fn>; guardarCamiones: ReturnType<typeof vi.fn>; camionesPorDefecto: ReturnType<typeof vi.fn>;
+    updateProyecto: ReturnType<typeof vi.fn>; getFestivosFerralla: ReturnType<typeof vi.fn>;
   };
   const el = (): HTMLElement => fixture.nativeElement;
   const texto = (nodo: Element | null | undefined): string => nodo?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -127,6 +128,8 @@ describe('PlanificacionComponent', () => {
       })),
       guardarCamiones: vi.fn().mockReturnValue(of(camionesObra(1, 'ARKAIATE_P03', '2027-03-01', ['2027-02-24'], 4))),
       camionesPorDefecto: vi.fn().mockReturnValue(of(camionesObra(2, 'TORRE_P01', '2027-03-02', ['2027-03-01'], 6, true))),
+      updateProyecto: vi.fn().mockReturnValue(of({ id: 3 })),
+      getFestivosFerralla: vi.fn().mockReturnValue(of([])),
     };
     await TestBed.configureTestingModule({
       imports: [PlanificacionComponent],
@@ -327,7 +330,7 @@ describe('PlanificacionComponent', () => {
     expect(componente.modulosDiaMax).toBe(6);
     componente.modulosDiaMax = 30;
     componente.guardarAcopio();
-    expect(api.guardarAcopio).toHaveBeenCalledWith(7, [{ desde: '2026-11-02', bastidores: 4 }], 30);
+    expect(api.guardarAcopio).toHaveBeenCalledWith(7, [{ desde: '2026-11-02', bastidores: 4 }], 30, []);
   });
 
   it('puts what was due before and what has no date around the months', () => {
@@ -382,9 +385,83 @@ describe('PlanificacionComponent', () => {
     componente.filasAcopio[1] = { desde: '2026-12-15', bastidores: '90' as unknown as number };
     expect(componente.acopioValido).toBe(true);
     componente.guardarAcopio();
-    // Sin decir lo que fabrican al dia, va vacio.
-    expect(api.guardarAcopio).toHaveBeenCalledWith(7, [{ desde: '2026-11-02', bastidores: 30 }, { desde: '2026-12-15', bastidores: 90 }], null);
+    // Sin decir lo que fabrican al dia, va vacio; sin tocar parcelas, ninguna.
+    expect(api.guardarAcopio).toHaveBeenCalledWith(7, [{ desde: '2026-11-02', bastidores: 30 }, { desde: '2026-12-15', bastidores: 90 }], null, []);
     expect(componente.acopioEn()).toBeNull();
+    expect(api.getPlanificacionModen).toHaveBeenCalledTimes(2);
+  });
+
+  it('puts the plot of each building in the yard window, saves only the ones changed and lists them under the chart', () => {
+    const datos = respuesta();
+    const sanchos = datos.ferrallas[0];
+    sanchos.edificios = [
+      { id: 21, nombre: 'ARKAIATE', parcela_bastidores: 10, en_estudio: false },
+      { id: 22, nombre: 'TORRE', parcela_bastidores: null, en_estudio: true },
+    ];
+    sanchos.acopio = {
+      capacidades: [{ desde: '2026-11-02', bastidores: 4 }], excesos_real: [], excesos_con_fantasmas: [],
+      dias: sanchos.dias.map(d => ({ fecha: d.fecha, real: 1, con_fantasmas: 2, capacidad: 4 })),
+    };
+    sanchos.parcelas_real = [{ edificio: 21, nombre: 'ARKAIATE', parcela: 10, maximo: 6.5, llena: [] }];
+    sanchos.parcelas_con_fantasmas = [
+      { edificio: 21, nombre: 'ARKAIATE', parcela: 10, maximo: 10, llena: ['2026-11-03', '2026-11-04'] },
+      { edificio: 22, nombre: 'TORRE', parcela: 3, maximo: 3, llena: ['2026-11-04'] },
+    ];
+    api.getPlanificacionModen.mockReturnValue(of(datos));
+    const componente = fixture.componentInstance;
+    componente.cargar();
+    fixture.detectChanges();
+
+    // Debajo del patio: lo real y, en azul, lo que cambia con lo que esta en estudio.
+    const parcela = (li: Element) => [texto(li.querySelector('.pm-parcela-nombre')), texto(li.querySelector('.meta')),
+      li.querySelector('.pm-parcela-nombre')!.classList.contains('pm-azul')];
+    expect(Array.from(el().querySelectorAll('.pm-parcelas li')).map(parcela)).toEqual([
+      ['ARKAIATE', 'caben 10 bastidores · hasta 6,5', false],
+      ['ARKAIATE', 'con lo que está en estudio: caben 10 bastidores · llena del 03/11 al 04/11', true],
+      ['TORRE', 'con lo que está en estudio: caben 3 bastidores · llena el 04/11', true],
+    ]);
+
+    componente.abrirAcopio(componente.vistas()[0]);
+    fixture.detectChanges();
+    expect(Array.from(el().querySelectorAll('.pm-acopio-modal .pm-parcela-nombre')).map(texto)).toEqual(['ARKAIATE', 'TORRE']);
+    componente.parcelasAcopio[1].parcela_bastidores = 6;
+    componente.guardarAcopio();
+    expect(api.guardarAcopio).toHaveBeenCalledWith(7, [{ desde: '2026-11-02', bastidores: 4 }], null, [{ edificio: 22, bastidores: 6 }]);
+  });
+
+  it('without trucks, the eye takes a project under study out of the planning and back, without deleting it', () => {
+    // Los camiones ya no salen en la planificacion.
+    expect(el().querySelector('.pm-camiones-btn')).toBeNull();
+    const filas = Array.from(el().querySelectorAll('a.pm-fila'));
+    // Solo lo que esta en estudio lleva ojo.
+    expect(filas.map(f => !!f.querySelector('.pm-ojo'))).toEqual([false, true, false]);
+    (filas[1].querySelector('.pm-ojo') as HTMLButtonElement).click();
+    expect(api.updateProyecto).toHaveBeenCalledWith(3, { oculto_planificacion: true });
+    expect(api.getPlanificacionModen).toHaveBeenCalledTimes(2);
+
+    // Apartado: sale en la lista, en gris, y no suma en su mes.
+    const datos = respuesta();
+    datos.ferrallas[0].proyectos[1].oculto = true;
+    expect(porMes(datos.ferrallas[0].proyectos, datos.desde).map(m => [m.nombre, m.proyectos.length, m.modulos, m.modulosFantasma]))
+      .toEqual([['noviembre 2026', 2, 8, 0], ['diciembre 2026', 1, 4, 0]]);
+    api.getPlanificacionModen.mockReturnValue(of(datos));
+    fixture.componentInstance.cargar();
+    fixture.detectChanges();
+    const oculta = el().querySelectorAll('a.pm-fila')[1];
+    expect(oculta.classList.contains('pm-oculto')).toBe(true);
+    expect(oculta.querySelector('.pm-ojo i')!.classList.contains('fa-eye-slash')).toBe(true);
+    (oculta.querySelector('.pm-ojo') as HTMLButtonElement).click();
+    expect(api.updateProyecto).toHaveBeenCalledWith(3, { oculto_planificacion: false });
+  });
+
+  it('opens the building editor in the factory to add a building under study', () => {
+    (el().querySelector('.pm-edificio-btn') as HTMLButtonElement).click();
+    fixture.detectChanges();
+    expect(el().querySelector('app-editor-edificio')).not.toBeNull();
+    expect(api.getFestivosFerralla).toHaveBeenCalledWith(7);
+    fixture.componentInstance.cerrarEdificio(true);
+    fixture.detectChanges();
+    expect(el().querySelector('app-editor-edificio')).toBeNull();
     expect(api.getPlanificacionModen).toHaveBeenCalledTimes(2);
   });
 

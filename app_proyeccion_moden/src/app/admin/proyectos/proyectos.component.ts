@@ -6,6 +6,7 @@ import { forkJoin } from 'rxjs';
 import { Router } from '@angular/router';
 import { planningIssues, planningLabel, planningPace, queueOutOfOrder } from '../../shared/project-planning';
 import { ordenarPorEdificio } from '../../shared/edificios';
+import { EditorEdificioComponent } from '../../shared/editor-edificio.component';
 
 /** Una casilla de la lista de control en la fila del proyecto. */
 interface CasillaCheck {
@@ -80,7 +81,7 @@ function guardarOcultas(ocultas: Set<CategoriaProyecto>): void {
 @Component({
   selector: 'app-proyectos',
   standalone: true,
-  imports: [CommonModule, FormsModule],
+  imports: [CommonModule, EditorEdificioComponent, FormsModule],
   templateUrl: './proyectos.component.html',
   styleUrls: ['../admin-theme.css', './proyectos.component.css']
 })
@@ -106,10 +107,29 @@ export class ProyectosComponent implements OnInit {
   showForm = false;
   newProject: { nombre: string; usuario: string | null; fantasma: boolean } = { nombre: '', usuario: null, fantasma: false };
 
+  /** El edificio abierto en el editor: undefined, ninguno; null, uno nuevo. */
+  edificioEnEditor: number | null | undefined = undefined;
+
   constructor(private api: ApiService, private router: Router, private cdr: ChangeDetectorRef) { }
 
   ngOnInit(): void {
     this.loadData();
+  }
+
+  /** Las ferrallas para un edificio nuevo. */
+  get ferrallasOpciones(): Array<{ id: number; nombre: string }> {
+    return this.users.map(user => ({ id: user.id, nombre: user.first_name || user.username }));
+  }
+
+  editarEdificio(id: number | null): void {
+    this.edificioEnEditor = id;
+  }
+
+  /** Al cerrar el editor: si se guardo o se borro, la lista de nuevo. */
+  cerrarEditor(cambio: boolean): void {
+    this.edificioEnEditor = undefined;
+    if (cambio) this.loadData();
+    this.cdr.detectChanges();
   }
 
   loadData() {

@@ -113,6 +113,8 @@
 }
 
 /* Edificio: separador ligero dentro de la ferralla. */
-.edificio-title { padding: 12px 16px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.edificio-title { display: flex; align-items: center; gap: 6px; padding: 12px 16px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
+.edificio-title .btn-icon { width: 26px; height: 26px; font-size: 12px; }
+.header-acciones { display: flex; flex-wrap: wrap; gap: 8px; }
 .planta-chip { margin-left: 8px; padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--muted); font-size: 11px; font-weight: 500; vertical-align: 1px; }
 .fantasma-chip { margin-left: 8px; padding: 1px 6px; border: 1px dashed var(--estudio); border-radius: 4px; color: var(--estudio); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; vertical-align: 1px; }

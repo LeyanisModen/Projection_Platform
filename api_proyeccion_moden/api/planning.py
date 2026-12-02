@@ -20,8 +20,7 @@ from django.db.models import Count, Q
 from django.utils import timezone
 
 from .acopio import (
-    almacen, camiones_por_dia_de, capacidades_de, modulos_dia_max_de, patio_al_montaje, plan_con_acopio,
-    primera_salida, todos_el_dia_de_salida,
+    almacen, camiones_por_dia_de, capacidades_de, modulos_dia_max_de, patio_al_montaje, plan_con_parcelas,
 )
 
 DAY_CODES = ('MON', 'TUE', 'WED', 'THU', 'FRI', 'SAT', 'SUN')
@@ -321,7 +320,7 @@ def plan_ferralla(usuario_id, today=None, override=None, con_fantasmas=False, pa
     if not proyectos:
         return {'ritmo': None, 'tramos': [], 'manda': None, 'objetivo_hoy': 0, 'objetivo_semana': 0,
                 'cola_fuera_de_orden': [], 'trabaja_hoy': False, 'proyectos': {}, 'acopio': None,
-                'envios': {}, 'camiones_por_dia': camiones_por_dia_de(usuario_id) if patio == PATIO_LIMITA else None,
+                'envios': {}, 'camiones_por_dia': None,
                 'sobrecargas': [], 'no_llegan': []}
 
     festivos = festivos_de(usuario_id)
@@ -331,16 +330,15 @@ def plan_ferralla(usuario_id, today=None, override=None, con_fantasmas=False, pa
     info = acopio = rangos = tramos = None
     if patio == PATIO_LIMITA:
         capacidades = capacidades_de(usuario_id)
-        # Los camiones de cada forjado, repartidos con los que la ferralla saca al dia (api/acopio.py).
+        # Lo hecho y lo que ocupa cada forjado (api/acopio.py); sus camiones ya no cuentan.
         info = almacen_de(proyectos, festivos, today, usuario_id)
-        if capacidades or not todos_el_dia_de_salida(info):
-            # El patio limita lo que se puede adelantar y cada camion que sale
-            # antes del dia de salida adelanta sus bastidores. Se fabrica antes lo
-            # que sale antes (sin cambiar nada, por montaje).
-            serie.sort(key=lambda p: (primera_salida(info[p.pk]) or date.max, fecha_de_montaje(p), p.orden_planta, p.pk))
-            forjados = [(fecha_de_montaje(p), filas[p.pk]['modulos_pendientes'], p.pk) for p in serie]
-            tramos, acopio, rangos = plan_con_acopio(forjados, info, today, festivos, capacidades,
-                                                     maximo=modulos_dia_max_de(usuario_id))
+        if capacidades:
+            # Lo de cada edificio espera en su parcela y lo que no cabe, en el
+            # patio, hasta el montaje de su forjado, que se lo lleva entero.
+            tramos, acopio, rangos = plan_con_parcelas(
+                forjados, info, _consumos(proyectos), {p.pk: p.edificio_id for p in proyectos},
+                _parcelas(proyectos), today, festivos, capacidades, maximo=modulos_dia_max_de(usuario_id),
+            )
     if tramos is None:
         tramos = tramos_de_ritmo(forjados, today, festivos)
     if rangos is None:
@@ -422,15 +420,35 @@ def plan_ferralla(usuario_id, today=None, override=None, con_fantasmas=False, pa
         'trabaja_hoy': hoy_trabaja,
         'proyectos': filas,
         # Lo que hay en el patio cada dia (api/acopio.py): con PATIO_LIMITA,
-        # solo si hay capacidad o camiones movidos; con PATIO_AL_MONTAJE, siempre.
+        # solo si hay capacidad (y en cada parcela); con PATIO_AL_MONTAJE, siempre.
         'acopio': acopio,
-        # Con PATIO_LIMITA, cuando salen los camiones de cada forjado y los dias en que salen de mas.
-        'envios': {pk: info.envio(pk) for pk in info} if patio == PATIO_LIMITA else {},
-        'camiones_por_dia': info.por_dia if patio == PATIO_LIMITA else None,
-        'sobrecargas': info.sobrecargas() if patio == PATIO_LIMITA else [],
-        # Con el patio y lo que fabrica como mucho al dia, lo que no llega a sus camiones.
+        # Los camiones ya no cambian el plan: se ven en la ficha de cada forjado.
+        'envios': {},
+        'camiones_por_dia': None,
+        'sobrecargas': [],
+        # Con el patio y lo que fabrica como mucho al dia, lo que no llega a su montaje.
         'no_llegan': _no_llegan(acopio, serie),
     }
+
+
+def _consumos(proyectos):
+    """{pk: dia en que su montaje se lleva sus modulos}: el de montaje o, si ya
+    se monto, ese dia; sin fecha, None."""
+    consumos = {}
+    for proyecto in proyectos:
+        montado = getattr(proyecto, 'montaje_realizado_at', None)
+        consumos[proyecto.pk] = timezone.localtime(montado).date() if montado else fecha_de_montaje(proyecto)
+    return consumos
+
+
+def _parcelas(proyectos):
+    """{edificio: bastidores de su parcela} de los edificios de estos forjados."""
+    from .models import Edificio
+
+    ids = {p.edificio_id for p in proyectos if p.edificio_id}
+    return dict(
+        Edificio.objects.filter(pk__in=ids, parcela_bastidores__isnull=False).values_list('pk', 'parcela_bastidores')
+    )
 
 
 def _no_llegan(acopio, serie):
@@ -454,12 +472,15 @@ def _no_llegan(acopio, serie):
 
 def proyectos_del_plan(usuario_id, con_fantasmas=False):
     """Los proyectos de una ferralla que entran en su plan, anotados: los
-    archivados ya no se fabrican; los fantasma, solo en el de Moden."""
+    archivados ya no se fabrican; los fantasma, solo en el de Moden y no los
+    que Moden ha apartado de la planificacion (el ojo)."""
     from .models import Proyecto
 
     proyectos = Proyecto.objects.filter(usuario_id=usuario_id, archivado_at__isnull=True)
     if not con_fantasmas:
         proyectos = proyectos.filter(fantasma=False)
+    else:
+        proyectos = proyectos.exclude(fantasma=True, oculto_planificacion=True)
     return list(annotated_projects(proyectos))
 
 

@@ -1,0 +1,35 @@
+/* Editor de edificios: datos arriba y una fila por planta (y por pastilla debajo). */
+.modal-backdrop { position: fixed; inset: 0; z-index: 1040; background: rgba(31, 41, 51, 0.45); }
+.custom-modal { position: fixed; inset: 0; z-index: 1050; display: grid; place-items: center; padding: 16px; pointer-events: none; }
+.custom-modal .modal-content { width: min(940px, 100%); max-height: calc(100vh - 32px); display: flex; flex-direction: column; pointer-events: auto; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: 0 20px 50px rgba(0, 0, 0, 0.2); }
+.modal-header { display: flex; align-items: center; justify-content: space-between; padding: 14px 18px; border-bottom: 1px solid var(--line); }
+.modal-header h5 { margin: 0; color: var(--ink); font-size: 16px; font-weight: 600; }
+.modal-header .close { border: 0; background: none; color: var(--muted); font-size: 22px; line-height: 1; cursor: pointer; }
+.modal-body { padding: 18px; }
+.modal-footer { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--line); }
+.ee-borrar { margin-right: auto; }
+
+.ee-cuerpo { display: flex; flex-direction: column; gap: 14px; min-height: 0; overflow-y: auto; }
+.ee-datos { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; }
+.ee-datos label { display: grid; gap: 4px; color: var(--muted); font-size: 12px; }
+.ee-datos .ee-corto { width: 90px; }
+.ee-check { display: flex !important; align-items: center; gap: 6px; height: 36px; color: var(--text) !important; font-size: 13px !important; }
+.ee-cuerpo .alert-inline { margin: 0; }
+
+/* La tabla: planta, m2, pastillas, dias, montaje, modulos y el proyecto que sale. */
+.ee-tabla { display: grid; font-size: 13px; }
+.ee-fila { display: grid; grid-template-columns: 110px 90px 74px 74px 150px 64px minmax(0, 1fr); align-items: center; gap: 8px; padding: 4px 0; border-bottom: 1px solid var(--line); }
+.ee-cabecera { color: var(--muted); font-size: 12px; border-bottom-color: var(--line-strong); }
+.ee-fila .field { width: 100%; min-width: 0; height: 30px; box-sizing: border-box; padding: 0 6px; }
+.ee-nombre { color: var(--ink); font-weight: 600; }
+.ee-pastilla { border-bottom-style: dashed; }
+.ee-sangria { padding-left: 14px; color: var(--muted); }
+.ee-num { text-align: right; font-variant-numeric: tabular-nums; }
+.ee-proyecto { min-width: 0; overflow-wrap: anywhere; color: var(--text); }
+/* Lo que esta en estudio, en el azul de siempre. */
+.ee-proyecto.ee-estudio { color: var(--estudio); }
+
+@media (max-width: 760px) {
+    .ee-fila { grid-template-columns: 90px 70px 60px 60px 1fr; }
+    .ee-fila > :nth-child(6), .ee-fila > :nth-child(7) { display: none; }
+}

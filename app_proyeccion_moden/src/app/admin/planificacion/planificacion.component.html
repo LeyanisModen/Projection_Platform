@@ -27,10 +27,15 @@
                     <button type="button" class="btn btn-sm pm-acopio-btn" (click)="abrirAcopio(vista)">
                         <i class="fa fa-cubes" aria-hidden="true"></i> Acopio
                     </button>
+                    @if (camionesEnPlanificacion) {
                     <button type="button" class="btn btn-sm pm-camiones-btn" (click)="abrirCamiones(vista)">
                         <i class="fa fa-truck" aria-hidden="true"></i> Camiones
                     </button>
                     }
+                    }
+                    <button type="button" class="btn btn-sm pm-edificio-btn" (click)="abrirEdificio(vista)">
+                        <i class="fa fa-plus" aria-hidden="true"></i> Edificio en estudio
+                    </button>
                     <button type="button" class="btn btn-sm" (click)="abrirNuevo(vista)">
                         <i class="fa fa-plus" aria-hidden="true"></i> Proyecto en estudio
                     </button>
@@ -106,6 +111,16 @@
                 <app-stats-line-chart title="Bastidores en el patio" unit="bastidores" [decimals]="1" [height]="200"
                     [labels]="vista.labels" [fullLabels]="vista.labelsLargas" [series]="acopio.series"
                     [target]="acopio.capacidad" targetLabel="Caben" [targetIsCeiling]="true" [bands]="vista.bandas" />
+                @if (vista.parcelas.length) {
+                <ul class="pm-parcelas" aria-label="Parcelas de los edificios">
+                    @for (parcela of vista.parcelas; track parcela.edificio) {
+                    <li>
+                        <span class="pm-parcela-nombre" [class.pm-azul]="parcela.estudio">{{ parcela.nombre }}</span>
+                        <span class="meta">{{ parcela.texto }}</span>
+                    </li>
+                    }
+                </ul>
+                }
             </div>
             }
 
@@ -121,7 +136,15 @@
                     </span>
                 </div>
                 @for (proyecto of mes.proyectos; track proyecto.id) {
-                <a class="pm-fila" [class.pm-es-fantasma]="proyecto.fantasma" [routerLink]="['/admin-dashboard/proyectos', proyecto.id]">
+                <a class="pm-fila" [class.pm-es-fantasma]="proyecto.fantasma" [class.pm-oculto]="proyecto.oculto" [routerLink]="['/admin-dashboard/proyectos', proyecto.id]">
+                    @if (proyecto.fantasma) {
+                    <button type="button" class="btn-icon pm-ojo" (click)="alternarOculto(proyecto, $event)" [disabled]="ojoGuardando() === proyecto.id"
+                        [attr.aria-pressed]="!proyecto.oculto"
+                        [attr.aria-label]="(proyecto.oculto ? 'Ver en la planificación ' : 'Apartar de la planificación ') + proyecto.nombre"
+                        [title]="proyecto.oculto ? 'Ver en la planificación' : 'Apartar de la planificación'">
+                        <i class="fa" [class.fa-eye]="!proyecto.oculto" [class.fa-eye-slash]="proyecto.oculto" aria-hidden="true"></i>
+                    </button>
+                    }
                     <span class="pm-proyecto">
                         {{ proyecto.nombre }}
                         @if (proyecto.fantasma) { <span class="fantasma-chip">En estudio</span> }
@@ -184,6 +207,17 @@
                     placeholder="—" [disabled]="guardandoAcopio()" aria-label="Módulos al día que fabrican como mucho">
                 módulos al día
             </label>
+            @if (parcelasAcopio.length) {
+            <div class="pm-acopio-fila pm-acopio-cabecera pm-parcelas-cabecera" aria-hidden="true"><span>Parcela de cada edificio</span><span>Bastidores</span><span></span></div>
+            @for (parcela of parcelasAcopio; track parcela.id; let i = $index) {
+            <div class="pm-acopio-fila">
+                <span class="pm-parcela-nombre" [class.pm-azul]="parcela.en_estudio">{{ parcela.nombre }}</span>
+                <input type="number" class="field" [name]="'parcela' + i" min="0" step="1" [(ngModel)]="parcela.parcela_bastidores"
+                    placeholder="—" [disabled]="guardandoAcopio()" [attr.aria-label]="'Bastidores que caben en la parcela de ' + parcela.nombre">
+                <span></span>
+            </div>
+            }
+            }
             @if (errorAcopio()) { <p class="alert-inline" role="alert">{{ errorAcopio() }}</p> }
         </div>
         <div class="modal-footer">
@@ -231,6 +265,10 @@
         </div>
     </form>
 </div>
+}
+
+@if (edificioEn(); as vista) {
+<app-editor-edificio [ferrallas]="opciones()" [ferralla]="vista.id" (cerrado)="cerrarEdificio($event)" />
 }
 
 @if (nuevoEn(); as vista) {

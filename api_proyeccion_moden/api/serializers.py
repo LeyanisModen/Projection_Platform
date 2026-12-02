@@ -272,6 +272,7 @@ class ProyectoSerializer(serializers.HyperlinkedModelSerializer):
             "archivado_at", "archivado_por_nombre",
             "edificio", "edificio_nombre", "planta_tipo", "planta_numero",
             "planta_etiqueta", "orden_planta",
+            "pastilla", "pastilla_orden", "metros_cuadrados", "oculto_planificacion",
             "montaje_realizado", "montaje_realizado_at",
             "hojas_incidencias_count", "hojas_incidencias_ultima",
         ]
@@ -355,8 +356,10 @@ class ProyectoSerializer(serializers.HyperlinkedModelSerializer):
                 raise serializers.ValidationError('Solo administracion puede fijar el plazo de montaje.')
             if 'modulos_previstos' in attrs:
                 raise serializers.ValidationError('Solo administracion puede fijar los modulos previstos.')
-            if {'edificio', 'planta_tipo', 'planta_numero'} & set(attrs):
+            if {'edificio', 'planta_tipo', 'planta_numero', 'pastilla', 'pastilla_orden', 'metros_cuadrados'} & set(attrs):
                 raise serializers.ValidationError('Solo administracion puede fijar el edificio y la planta.')
+            if 'oculto_planificacion' in attrs:
+                raise serializers.ValidationError('Solo administracion decide que sale en su planificacion.')
             if 'montaje_realizado' in attrs:
                 raise serializers.ValidationError('Solo administracion puede marcar el montaje como hecho.')
             if 'fantasma' in attrs:
