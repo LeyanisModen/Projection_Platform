@@ -183,3 +183,32 @@ class OjoPlanificacionTests(APITestCase):
         self.assertTrue(fila['oculto'])
         self.assertEqual(fila['modulos_pendientes'], 10)
         self.assertNotIn(estudio.pk, [e['proyecto'] for e in datos['entregas']])
+
+    def test_el_ojo_del_edificio_aparta_todo_lo_que_tiene_en_estudio(self):
+        from .planificacion_moden import planificacion_ferralla
+
+        ferralla = User.objects.create_user('ojo-edificio-ferralla')
+        oficina = User.objects.create_user('ojo-edificio-oficina', is_staff=True)
+        edificio = Edificio.objects.create(nombre='TORRE', usuario=ferralla)
+        real = Proyecto.objects.create(nombre='TORRE_P1', usuario=ferralla, edificio=edificio, fecha_montaje=date(2026, 9, 21),
+                                       aceptado_por_ferralla_at=timezone.now())
+        Modulo.objects.bulk_create([Modulo(nombre=f'M{i}', proyecto=real) for i in range(10)])
+        for numero in (2, 3):
+            Proyecto.objects.create(nombre=f'TORRE_P{numero}', usuario=ferralla, edificio=edificio, fantasma=True,
+                                    fecha_montaje=date(2026, 9, 28), modulos_previstos=10)
+        url = f'/api/edificios/{edificio.pk}/planificacion/'
+        self.client.force_authenticate(ferralla)
+        self.assertEqual(self.client.post(url, {'oculto': True}, format='json').status_code, 403)
+        self.client.force_authenticate(oficina)
+        self.assertEqual(self.client.post(url, {'oculto': 'si'}, format='json').status_code, 400)
+        respuesta = self.client.post(url, {'oculto': True}, format='json')
+        self.assertEqual(respuesta.data, {'oculto': True, 'forjados': 2})
+        # Lo real sigue contando; lo en estudio, apartado entero.
+        self.assertEqual(
+            sorted(Proyecto.objects.filter(edificio=edificio).values_list('nombre', 'oculto_planificacion')),
+            [('TORRE_P1', False), ('TORRE_P2', True), ('TORRE_P3', True)],
+        )
+        datos = planificacion_ferralla(ferralla, LUNES, date(2026, 10, 30))
+        self.assertEqual((datos['resumen']['fantasmas'], datos['resumen']['ocultos']), (0, 2))
+        self.client.post(url, {'oculto': False}, format='json')
+        self.assertFalse(Proyecto.objects.filter(edificio=edificio, oculto_planificacion=True).exists())

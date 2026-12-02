@@ -95,6 +95,30 @@ export interface VistaFerralla {
   noLleganEstudio: string | null;
   /** Pestana 2: la parcela de cada edificio, lo que cabe y cuando se llena. */
   parcelas: VistaParcela[];
+  /** Los edificios con algo en estudio, con su ojo para apartarlos enteros. */
+  edificiosEstudio: EdificioEstudio[];
+}
+
+/** Un edificio con forjados en estudio: apartado si lo estan todos. */
+export interface EdificioEstudio {
+  id: number;
+  nombre: string;
+  forjados: number;
+  oculto: boolean;
+}
+
+/** Los edificios de la lista con algun forjado en estudio, por nombre. */
+export function edificiosEnEstudio(proyectos: PlanificacionModenProyecto[]): EdificioEstudio[] {
+  const edificios = new Map<number, EdificioEstudio>();
+  for (const p of proyectos) {
+    if (!p.fantasma || p.edificio === null || p.edificio === undefined) continue;
+    const edificio = edificios.get(p.edificio)
+      ?? { id: p.edificio, nombre: p.edificio_nombre ?? '', forjados: 0, oculto: true };
+    edificio.forjados++;
+    edificio.oculto = edificio.oculto && !!p.oculto;
+    edificios.set(p.edificio, edificio);
+  }
+  return Array.from(edificios.values()).sort((a, b) => a.nombre.localeCompare(b.nombre));
 }
 
 /** Una parcela debajo de la grafica del patio: "caben 40 · llena del 12/01 al 20/01". */
@@ -398,6 +422,7 @@ export function vistaDe(ferralla: PlanificacionModenFerralla, desde: string): Vi
     bandas: bandasPatio(ferralla),
     ...avisosNoLlegan(ferralla),
     parcelas: parcelasDe(ferralla),
+    edificiosEstudio: edificiosEnEstudio(ferralla.proyectos),
   };
 }
 
@@ -468,6 +493,8 @@ export class PlanificacionComponent implements OnInit {
   readonly camionesEnPlanificacion = CAMIONES_EN_PLANIFICACION;
   /** El proyecto en estudio al que se le esta cambiando el ojo. */
   readonly ojoGuardando = signal<number | null>(null);
+  /** El edificio al que se le esta cambiando el ojo. */
+  readonly edificioGuardando = signal<number | null>(null);
   /** Alta de un edificio en estudio en esa ferralla. */
   readonly edificioEn = signal<VistaFerralla | null>(null);
 
@@ -664,6 +691,19 @@ export class PlanificacionComponent implements OnInit {
         this.cargar();
       },
       error: () => this.ojoGuardando.set(null),
+    });
+  }
+
+  /** El ojo del edificio entero: todo lo que tiene en estudio sale (o vuelve) de una vez. */
+  alternarEdificio(edificio: EdificioEstudio): void {
+    if (this.edificioGuardando() !== null) return;
+    this.edificioGuardando.set(edificio.id);
+    this.api.ocultarEdificioEnPlanificacion(edificio.id, !edificio.oculto).subscribe({
+      next: () => {
+        this.edificioGuardando.set(null);
+        this.cargar();
+      },
+      error: () => this.edificioGuardando.set(null),
     });
   }
 

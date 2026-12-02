@@ -127,6 +127,20 @@
             @if (!vista.meses.length) {
                 <p class="meta">Sin entregas en los próximos seis meses.</p>
             }
+            @if (vista.edificiosEstudio.length) {
+            <div class="pm-edificios" role="group" aria-label="Edificios en estudio">
+                <span class="pm-edificios-titulo">Edificios en estudio</span>
+                @for (edificio of vista.edificiosEstudio; track edificio.id) {
+                <button type="button" class="pm-edificio" [class.pm-oculto]="edificio.oculto" (click)="alternarEdificio(edificio)"
+                    [disabled]="edificioGuardando() === edificio.id" [attr.aria-pressed]="!edificio.oculto"
+                    [title]="edificio.oculto ? 'Ver en la planificación todo lo que tiene en estudio' : 'Apartar de la planificación todo lo que tiene en estudio'">
+                    <i class="fa" [class.fa-eye]="!edificio.oculto" [class.fa-eye-slash]="edificio.oculto" aria-hidden="true"></i>
+                    <span class="pm-edificio-nombre">{{ edificio.nombre }}</span>
+                    <span class="meta">{{ edificio.forjados }} {{ edificio.forjados === 1 ? 'forjado' : 'forjados' }}</span>
+                </button>
+                }
+            </div>
+            }
             <div class="pm-lista">
                 @for (mes of vista.meses; track mes.clave) {
                 <div class="pm-mes">

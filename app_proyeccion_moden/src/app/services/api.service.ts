@@ -1493,6 +1493,13 @@ export class ApiService {
         return this.http.post<EdificioPlantas>(`${this.baseUrl}/edificios/con-plantas/`, datos, { headers: this.getHeaders() });
     }
 
+    /** El ojo del edificio entero: aparta de la planificacion (o vuelve a poner) todo lo que tiene en estudio. */
+    ocultarEdificioEnPlanificacion(id: number, oculto: boolean): Observable<{ oculto: boolean; forjados: number }> {
+        return this.http.post<{ oculto: boolean; forjados: number }>(
+            `${this.baseUrl}/edificios/${id}/planificacion/`, { oculto }, { headers: this.getHeaders() },
+        );
+    }
+
     /** Los festivos de una ferralla: el editor de edificios cuenta los laborables como el servidor. */
     getFestivosFerralla(usuarioId: number): Observable<string[]> {
         return this.http.get<string[]>(`${this.baseUrl}/edificios/festivos/`, {

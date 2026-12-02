@@ -443,6 +443,18 @@ class EdificioViewSet(viewsets.ModelViewSet):
         en_estudio = bool(datos.get('en_estudio', not edificio.forjados.filter(fantasma=False).exists()))
         return self._guardar(edificio, datos, nombre, en_estudio, status.HTTP_200_OK)
 
+    @action(detail=True, methods=['post'], url_path='planificacion')
+    def planificacion(self, request, pk=None):
+        """El ojo del edificio entero: aparta de la planificacion (o vuelve a
+        poner) todo lo que tiene en estudio, sin borrarlo. {oculto: bool}."""
+        self._solo_oficina()
+        edificio = self.get_object()
+        oculto = request.data.get('oculto') if isinstance(request.data, dict) else None
+        if not isinstance(oculto, bool):
+            return Response({'detail': 'Envía {oculto: true|false}.'}, status=400)
+        forjados = edificio.forjados.filter(fantasma=True).update(oculto_planificacion=oculto)
+        return Response({'oculto': oculto, 'forjados': forjados})
+
     @action(detail=False, methods=['get'], url_path='festivos')
     def festivos(self, request):
         """Los festivos de una ferralla (``?usuario=``): el editor cuenta los

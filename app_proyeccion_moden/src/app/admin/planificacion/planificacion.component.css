@@ -38,6 +38,14 @@
 .pm-fila .pm-ojo { position: absolute; left: 0; top: 50%; width: 28px; height: 28px; transform: translateY(-50%); color: var(--muted); }
 .pm-oculto .pm-proyecto, .pm-oculto .pm-datos { color: var(--muted); }
 .pm-oculto .fantasma-chip { border-color: var(--line-strong); color: var(--muted); }
+/* El ojo de cada edificio en estudio, encima de la lista: aparta o pone todos sus forjados. */
+.pm-edificios { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 4px 8px; }
+.pm-edificios-titulo { color: var(--text); font-size: 12px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
+.pm-edificio { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--muted); font: inherit; font-size: 13px; cursor: pointer; }
+.pm-edificio:hover:not(:disabled) { background: var(--surface-2); }
+.pm-edificio:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.pm-edificio-nombre { color: var(--estudio); font-weight: 600; }
+.pm-edificio.pm-oculto .pm-edificio-nombre { color: var(--muted); }
 /* Las parcelas de los edificios, debajo de la grafica del patio. */
 .pm-parcelas { display: grid; gap: 2px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; }
 .pm-parcelas li { display: flex; flex-wrap: wrap; gap: 0 8px; }

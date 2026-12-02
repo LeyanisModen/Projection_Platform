@@ -7,7 +7,7 @@ import { vi } from 'vitest';
 import { ApiService, CamionesForjado, PlanificacionModenProyecto, PlanificacionModenResponse } from '../../services/api.service';
 import { CamionesProyectoComponent } from '../../shared/camiones-proyecto.component';
 import {
-  FerrallaPlanificacion, PlanificacionComponent, bandasPatio, cifra, columnaDe, obrasDe, picoEstudio, porMes, textoCapacidades, textoNoCabe,
+  FerrallaPlanificacion, PlanificacionComponent, bandasPatio, edificiosEnEstudio, cifra, columnaDe, obrasDe, picoEstudio, porMes, textoCapacidades, textoNoCabe,
   textoNoLlegan, textoSobrecargas,
 } from './planificacion.component';
 
@@ -107,6 +107,7 @@ describe('PlanificacionComponent', () => {
     guardarAcopio: ReturnType<typeof vi.fn>; guardarCamionesFerralla: ReturnType<typeof vi.fn>;
     getCamionesFerralla: ReturnType<typeof vi.fn>; guardarCamiones: ReturnType<typeof vi.fn>; camionesPorDefecto: ReturnType<typeof vi.fn>;
     updateProyecto: ReturnType<typeof vi.fn>; getFestivosFerralla: ReturnType<typeof vi.fn>;
+    ocultarEdificioEnPlanificacion: ReturnType<typeof vi.fn>;
   };
   const el = (): HTMLElement => fixture.nativeElement;
   const texto = (nodo: Element | null | undefined): string => nodo?.textContent?.replace(/\s+/g, ' ').trim() ?? '';
@@ -129,6 +130,7 @@ describe('PlanificacionComponent', () => {
       guardarCamiones: vi.fn().mockReturnValue(of(camionesObra(1, 'ARKAIATE_P03', '2027-03-01', ['2027-02-24'], 4))),
       camionesPorDefecto: vi.fn().mockReturnValue(of(camionesObra(2, 'TORRE_P01', '2027-03-02', ['2027-03-01'], 6, true))),
       updateProyecto: vi.fn().mockReturnValue(of({ id: 3 })),
+      ocultarEdificioEnPlanificacion: vi.fn().mockReturnValue(of({ oculto: true, forjados: 2 })),
       getFestivosFerralla: vi.fn().mockReturnValue(of([])),
     };
     await TestBed.configureTestingModule({
@@ -452,6 +454,31 @@ describe('PlanificacionComponent', () => {
     expect(oculta.querySelector('.pm-ojo i')!.classList.contains('fa-eye-slash')).toBe(true);
     (oculta.querySelector('.pm-ojo') as HTMLButtonElement).click();
     expect(api.updateProyecto).toHaveBeenCalledWith(3, { oculto_planificacion: false });
+  });
+
+  it('takes a whole building under study out of the planning at once with its eye', () => {
+    const datos = respuesta();
+    const sanchos = datos.ferrallas[0];
+    const enTorre = (p: PlanificacionModenProyecto, oculto = false) => ({ ...p, edificio: 40, edificio_nombre: 'TORRE', oculto });
+    sanchos.proyectos = [
+      sanchos.proyectos[0],
+      enTorre(sanchos.proyectos[1]),
+      enTorre({ ...proyecto(4, 'TORRE_P02', '2026-11-20', 10, true) }, true),
+    ];
+    // Un edificio con algo en estudio: apartado solo si lo esta todo.
+    expect(edificiosEnEstudio(sanchos.proyectos)).toEqual([{ id: 40, nombre: 'TORRE', forjados: 2, oculto: false }]);
+    api.getPlanificacionModen.mockReturnValue(of(datos));
+    fixture.componentInstance.cargar();
+    fixture.detectChanges();
+    const boton = el().querySelector('.pm-edificios .pm-edificio') as HTMLButtonElement;
+    expect(texto(boton)).toBe('TORRE2 forjados');
+    expect(boton.getAttribute('aria-pressed')).toBe('true');
+    boton.click();
+    expect(api.ocultarEdificioEnPlanificacion).toHaveBeenCalledWith(40, true);
+    expect(api.getPlanificacionModen).toHaveBeenCalledTimes(3);
+    // Con todo apartado, el ojo vuelve a ponerlo.
+    sanchos.proyectos[1] = enTorre(sanchos.proyectos[1], true);
+    expect(edificiosEnEstudio(sanchos.proyectos)[0].oculto).toBe(true);
   });
 
   it('opens the building editor in the factory to add a building under study', () => {
